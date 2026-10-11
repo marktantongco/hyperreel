@@ -1,0 +1,656 @@
+    45→    45→        log.warning("Ignoring non-integer HERMES_ROUTER_FIXED_EPOCH=%r", _raw_epoch)
+    46→    46→
+    47→    47→
+    48→    48→def now_epoch() -> int:
+    49→    49→    """Wall-clock seconds, or the pinned epoch when capturing fixtures."""
+    50→    50→    return _FIXED_EPOCH if _FIXED_EPOCH is not None else int(time.time())
+    51→    51→
+    52→    52→
+    53→    53→class AdapterError(RuntimeError):
+    54→    54→    """Raised for unknown provider names or unrecoverable translation input."""
+    55→    55→
+    56→    56→
+    57→    57→@dataclass
+    58→    58→class BuiltRequest:
+    59→    59→    """A fully provider-native upstream request, ready to POST."""
+    60→    60→
+    61→    61→    url: str
+    62→    62→    json: dict[str, Any]
+    63→    63→    headers: dict[str, str]
+    64→    64→
+    65→    65→
+    66→    66→# ── Streaming ───────────────────────────────────────────────────────────────
+    67→    67→class StreamTranslator:
+    68→    68→    """Stateful SSE line transformer.
+    69→    69→
+    70→    70→    ``feed()`` consumes one line of the upstream SSE stream (as yielded by
+    71→    71→    ``httpx`` ``aiter_lines`` — including empty framing lines) and returns the
+    72→    72→    fully-framed byte chunks to forward to the client. The base implementation
+    73→    73→    is byte-exact passthrough: non-empty lines keep their original framing
+    74→    74→    (``line\\n``), empty lines pass through as ``\\n``.
+    75→    75→    """
+    76→    76→
+    77→    77→    def feed(self, line: str) -> list[bytes]:
+    78→    78→        if line:
+    79→    79→            return [f"{line}\n".encode()]
+    80→    80→        return [b"\n"]
+    81→    81→
+    82→    82→
+    83→    83→# ── Adapter interface ───────────────────────────────────────────────────────
+    84→    84→class ProviderAdapter(ABC):
+    85→    85→    """Internal provider interface (conflict resolution C1).
+    86→    86→
+    87→    87→    One OpenAI-compatible external surface exists at the gateway; everything
+    88→    88→    below this interface is provider-native. Implementations translate the
+    89→    89→    OpenAI chat-completions shape to the upstream protocol and back, for both
+    90→    90→    JSON and SSE flows.
+    91→    91→    """
+    92→    92→
+    93→    93→    name: str = ""
+    94→    94→    METADATA: dict[str, Any] = {}
+    95→    95→
+    96→    96→    def metadata(self) -> dict[str, Any]:
+    97→    97→        """Registry capability metadata (admin/ops surface)."""
+    98→    98→        return dict(self.METADATA)
+    99→    99→
+   100→   100→    @abstractmethod
+   101→   101→    def build_url(self, model_cfg: dict[str, Any]) -> str:
+   102→   102→        """Full upstream URL for a configured category/fallback entry."""
+   103→   103→
+   104→   104→    @abstractmethod
+   105→   105→    def build_headers(self, api_key: str) -> dict[str, str]:
+   106→   106→        """Provider-native headers for one attempt (auth included)."""
+   107→   107→
+   108→   108→    def build_request(
+   109→   109→        self,
+   110→   110→        model_cfg: dict[str, Any],
+   111→   111→        request_payload: dict[str, Any],
+   112→   112→        api_key: str,
+   113→   113→    ) -> BuiltRequest:
+   114→   114→        """Translate + assemble the complete upstream request."""
+   115→   115→        return BuiltRequest(
+   116→   116→            url=self.build_url(model_cfg),
+   117→   117→            json=self.translate_request(request_payload, model_cfg),
+   118→   118→            headers=self.build_headers(api_key),
+   119→   119→        )
+   120→   120→
+   121→   121→    def translate_request(
+   122→   122→        self,
+   123→   123→        payload: dict[str, Any],
+   124→   124→        model_cfg: dict[str, Any],
+   125→   125→    ) -> dict[str, Any]:
+   126→   126→        """OpenAI payload -> provider-native payload. Default: model swap."""
+   127→   127→        return {**payload, "model": model_cfg["model"]}
+   128→   128→
+   129→   129→    @abstractmethod
+   130→   130→    def translate_response(
+   131→   131→        self,
+   132→   132→        upstream_json: dict[str, Any],
+   133→   133→        request_payload: dict[str, Any],
+   134→   134→        model_cfg: dict[str, Any],
+   135→   135→    ) -> dict[str, Any]:
+   136→   136→        """Provider-native JSON response -> OpenAI chat.completion shape."""
+   137→   137→
+   138→   138→    def open_stream_translator(
+   139→   139→        self,
+   140→   140→        request_payload: dict[str, Any],
+   141→   141→        model_cfg: dict[str, Any],
+   142→   142→    ) -> StreamTranslator:
+   143→   143→        """A fresh per-request stream translator (identity by default)."""
+   144→   144→        return StreamTranslator()
+   145→   145→
+   146→   146→
+   147→   147→# ── OpenAI-compatible adapter (default) ─────────────────────────────────────
+   148→   148→class OpenAICompatAdapter(ProviderAdapter):
+   149→   149→    """Passthrough to any OpenAI-compatible /v1/chat/completions upstream.
+   150→   150→
+   151→   151→    Behavior-identical to the pre-Stage-2 dispatch path: same URL shape, same
+   152→   152→    Bearer auth, same payload, byte-identical SSE passthrough. The golden
+   153→   153→    fixture suite pins this contract.
+   154→   154→    """
+   155→   155→
+   156→   156→    name = "openai"
+   157→   157→    METADATA: dict[str, Any] = {
+   158→   158→        "protocol": "openai-chat-completions",
+   159→   159→        "streaming": True,
+   160→   160→        "tools": True,
+   161→   161→        "auth": "bearer",
+   162→   162→        "description": "Any /v1/chat/completions upstream (OpenAI, Ollama, "
+   163→   163→                       "LM Studio, vLLM, llama.cpp, aggregators).",
+   164→   164→        "aliases": ["openai_compat", "openai-compatible", "ollama",
+   165→   165→                    "lmstudio", "vllm", "llamacpp"],
+   166→   166→    }
+   167→   167→
+   168→   168→    def build_url(self, model_cfg: dict[str, Any]) -> str:
+   169→   169→        return f"{model_cfg['base_url'].rstrip('/')}/chat/completions"
+   170→   170→
+   171→   171→    def build_headers(self, api_key: str) -> dict[str, str]:
+   172→   172→        headers = {"Content-Type": "application/json"}
+   173→   173→        if api_key:
+   174→   174→            headers["Authorization"] = f"Bearer {api_key}"
+   175→   175→        return headers
+   176→   176→
+   177→   177→    def translate_response(
+   178→   178→        self,
+   179→   179→        upstream_json: dict[str, Any],
+   180→   180→        request_payload: dict[str, Any],
+   181→   181→        model_cfg: dict[str, Any],
+   182→   182→    ) -> dict[str, Any]:
+   183→   183→        return upstream_json
+   184→   184→
+   185→   185→
+   186→   186→# ── Anthropic Messages adapter ──────────────────────────────────────────────
+   187→   187→_ANTHROPIC_VERSION = "2023-06-01"
+   188→   188→_ANTHROPIC_DEFAULT_MAX_TOKENS = 4096
+   189→   189→
+   190→   190→_STOP_REASON_MAP = {
+   191→   191→    "end_turn": "stop",
+   192→   192→    "stop_sequence": "stop",
+   193→   193→    "max_tokens": "length",
+   194→   194→    "tool_use": "tool_calls",
+   195→   195→    "refusal": "content_filter",
+   196→   196→}
+   197→   197→
+   198→   198→# OpenAI request fields with no Anthropic equivalent in this adapter's
+   199→   199→# contract; dropped (with a debug log) rather than sent upstream.
+   200→   200→_ANTHROPIC_DROPPED_FIELDS = (
+   201→   201→    "n", "logprobs", "top_logprobs", "response_format", "seed",
+   202→   202→    "frequency_penalty", "presence_penalty", "reasoning_effort", "user",
+   203→   203→)
+   204→   204→
+   205→   205→
+   206→   206→def _text_of(content: Any) -> str:
+   207→   207→    """Extract plain text from an OpenAI message content (str or list)."""
+   208→   208→    if isinstance(content, str):
+   209→   209→        return content
+   210→   210→    if isinstance(content, list):
+   211→   211→        parts = []
+   212→   212→        for part in content:
+   213→   213→            if isinstance(part, dict) and part.get("type") == "text":
+   214→   214→                parts.append(str(part.get("text", "")))
+   215→   215→        return "".join(parts)
+   216→   216→    return ""
+   217→   217→
+   218→   218→
+   219→   219→def _anthropic_image_block(url: str) -> dict[str, Any] | None:
+   220→   220→    """Translate an OpenAI image_url to an Anthropic image content block."""
+   221→   221→    if url.startswith("data:"):
+   222→   222→        header, _, data = url.partition(",")
+   223→   223→        media_type = header.removeprefix("data:").split(";", 1)[0].strip()
+   224→   224→        if not data:
+   225→   225→            return None
+   226→   226→        return {
+   227→   227→            "type": "image",
+   228→   228→            "source": {
+   229→   229→                "type": "base64",
+   230→   230→                "media_type": media_type or "image/png",
+   231→   231→                "data": data,
+   232→   232→            },
+   233→   233→        }
+   234→   234→    if url.startswith(("http://", "https://")):
+   235→   235→        return {"type": "image", "source": {"type": "url", "url": url}}
+   236→   236→    return None
+   237→   237→
+   238→   238→
+   239→   239→def _user_content_blocks(content: Any) -> list[dict[str, Any]]:
+   240→   240→    """Translate one OpenAI user message content to Anthropic blocks."""
+   241→   241→    if isinstance(content, str):
+   242→   242→        return [{"type": "text", "text": content}] if content else []
+   243→   243→    blocks: list[dict[str, Any]] = []
+   244→   244→    if not isinstance(content, list):
+   245→   245→        return blocks
+   246→   246→    for part in content:
+   247→   247→        if not isinstance(part, dict):
+   248→   248→            continue
+   249→   249→        ptype = part.get("type")
+   250→   250→        if ptype == "text":
+   251→   251→            text = str(part.get("text", ""))
+   252→   252→            if text:
+   253→   253→                blocks.append({"type": "text", "text": text})
+   254→   254→        elif ptype == "image_url":
+   255→   255→            url = (part.get("image_url") or {}).get("url", "")
+   256→   256→            if isinstance(url, str):
+   257→   257→                image = _anthropic_image_block(url)
+   258→   258→                if image is not None:
+   259→   259→                    blocks.append(image)
+   260→   260→                else:
+   261→   261→                    log.debug("Dropped unsupported image_url: %r", url[:60])
+   262→   262→    return blocks
+   263→   263→
+   264→   264→
+   265→   265→def _tool_result_blocks(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+   266→   266→    """Translate a run of consecutive OpenAI ``tool`` role messages."""
+   267→   267→    blocks = []
+   268→   268→    for msg in messages:
+   269→   269→        text = _text_of(msg.get("content"))
+   270→   270→        blocks.append({
+   271→   271→            "type": "tool_result",
+   272→   272→            "tool_use_id": str(msg.get("tool_call_id", "")),
+   273→   273→            "content": [{"type": "text", "text": text}] if text else [],
+   274→   274→        })
+   275→   275→    return blocks
+   276→   276→
+   277→   277→
+   278→   278→class AnthropicAdapter(ProviderAdapter):
+   279→   279→    """OpenAI <-> Anthropic /v1/messages translation.
+   280→   280→
+   281→   281→    Contract highlights (pinned by tests/test_providers.py):
+   282→   282→      - system messages hoist to the top-level ``system`` parameter
+   283→   283→      - ``tool`` role messages merge into one user message of tool_result
+   284→   284→        blocks (Anthropic requires them adjacent to the assistant tool_use)
+   285→   285→      - assistant ``tool_calls`` become tool_use content blocks
+   286→   286→      - ``max_tokens`` is mandatory: request value, else category option
+   287→   287→        ``max_tokens_default``, else 4096
+   288→   288→      - images: data URIs -> base64 source, http(s) -> URL source
+   289→   289→      - tool_choice: auto/required/named; ``none`` drops tools entirely
+   290→   290→      - SSE: Anthropic events synthesize OpenAI chat.completion.chunk frames
+   291→   291→        terminated by ``data: [DONE]``
+   292→   292→    """
+   293→   293→
+   294→   294→    name = "anthropic"
+   295→   295→    METADATA: dict[str, Any] = {
+   296→   296→        "protocol": "anthropic-messages",
+   297→   297→        "streaming": True,
+   298→   298→        "tools": True,
+   299→   299→        "auth": "x-api-key",
+   300→   300→        "description": "Anthropic Messages API with native-schema translation "
+   301→   301→                       "and SSE synthesis.",
+   302→   302→        "aliases": [],
+   303→   303→    }
+   304→   304→
+   305→   305→    def build_url(self, model_cfg: dict[str, Any]) -> str:
+   306→   306→        return f"{model_cfg['base_url'].rstrip('/')}/v1/messages"
+   307→   307→
+   308→   308→    def build_headers(self, api_key: str) -> dict[str, str]:
+   309→   309→        headers = {
+   310→   310→            "Content-Type": "application/json",
+   311→   311→            "anthropic-version": _ANTHROPIC_VERSION,
+   312→   312→        }
+   313→   313→        if api_key:
+   314→   314→            headers["x-api-key"] = api_key
+   315→   315→        return headers
+   316→   316→
+   317→   317→    # ── Request translation ─────────────────────────────────────────────
+   318→   318→    def translate_request(
+   319→   319→        self,
+   320→   320→        payload: dict[str, Any],
+   321→   321→        model_cfg: dict[str, Any],
+   322→   322→    ) -> dict[str, Any]:
+   323→   323→        out: dict[str, Any] = {
+   324→   324→            "model": model_cfg["model"],
+   325→   325→            "max_tokens": int(
+   326→   326→                payload.get("max_tokens")
+   327→   327→                or model_cfg.get("max_tokens_default")
+   328→   328→                or _ANTHROPIC_DEFAULT_MAX_TOKENS
+   329→   329→            ),
+   330→   330→        }
+   331→   331→
+   332→   332→        system_parts = [
+   333→   333→            _text_of(m.get("content"))
+   334→   334→            for m in payload.get("messages", [])
+   335→   335→            if m.get("role") == "system"
+   336→   336→        ]
+   337→   337→        system = "\n\n".join(s for s in system_parts if s)
+   338→   338→        if system:
+   339→   339→            out["system"] = system
+   340→   340→
+   341→   341→        messages: list[dict[str, Any]] = []
+   342→   342→        pending_tool_results: list[dict[str, Any]] = []
+   343→   343→
+   344→   344→        def _flush_tool_results() -> None:
+   345→   345→            nonlocal pending_tool_results
+   346→   346→            if pending_tool_results:
+   347→   347→                messages.append({
+   348→   348→                    "role": "user",
+   349→   349→                    "content": _tool_result_blocks(pending_tool_results),
+   350→   350→                })
+   351→   351→                pending_tool_results = []
+   352→   352→
+   353→   353→        for msg in payload.get("messages", []):
+   354→   354→            role = msg.get("role")
+   355→   355→            if role == "system":
+   356→   356→                continue  # hoisted to top-level system
+   357→   357→            if role == "tool":
+   358→   358→                pending_tool_results.append(msg)
+   359→   359→                continue
+   360→   360→            _flush_tool_results()
+   361→   361→            if role == "user":
+   362→   362→                blocks = _user_content_blocks(msg.get("content"))
+   363→   363→                if blocks:
+   364→   364→                    messages.append({"role": "user", "content": blocks})
+   365→   365→            elif role == "assistant":
+   366→   366→                asst_blocks: list[dict[str, Any]] = []
+   367→   367→                text = _text_of(msg.get("content"))
+   368→   368→                if text:
+   369→   369→                    asst_blocks.append({"type": "text", "text": text})
+   370→   370→                for call in msg.get("tool_calls") or []:
+   371→   371→                    fn = call.get("function") or {}
+   372→   372→                    try:
+   373→   373→                        args = json.loads(fn.get("arguments") or "{}")
+   374→   374→                    except (json.JSONDecodeError, TypeError):
+   375→   375→                        args = {}
+   376→   376→                    asst_blocks.append({
+   377→   377→                        "type": "tool_use",
+   378→   378→                        "id": str(call.get("id", "")),
+   379→   379→                        "name": str(fn.get("name", "")),
+   380→   380→                        "input": args if isinstance(args, dict) else {},
+   381→   381→                    })
+   382→   382→                if asst_blocks:
+   383→   383→                    messages.append({"role": "assistant", "content": asst_blocks})
+   384→   384→        _flush_tool_results()
+   385→   385→        out["messages"] = messages
+   386→   386→
+   387→   387→        if "temperature" in payload:
+   388→   388→            out["temperature"] = payload["temperature"]
+   389→   389→        if "top_p" in payload:
+   390→   390→            out["top_p"] = payload["top_p"]
+   391→   391→        if "stop" in payload:
+   392→   392→            stop = payload["stop"]
+   393→   393→            out["stop_sequences"] = [stop] if isinstance(stop, str) else list(stop)
+   394→   394→
+   395→   395→        if payload.get("stream"):
+   396→   396→            out["stream"] = True
+   397→   397→
+   398→   398→        if payload.get("tools"):
+   399→   399→            out["tools"] = [
+   400→   400→                {
+   401→   401→                    "name": str(tool.get("function", {}).get("name", "")),
+   402→   402→                    "description": str(tool.get("function", {}).get("description", "")),
+   403→   403→                    "input_schema": tool.get("function", {}).get("parameters")
+   404→   404→                                    or {"type": "object", "properties": {}},
+   405→   405→                }
+   406→   406→                for tool in payload["tools"]
+   407→   407→                if isinstance(tool, dict) and tool.get("type") == "function"
+   408→   408→            ]
+   409→   409→            choice = payload.get("tool_choice", "auto")
+   410→   410→            if choice == "auto":
+   411→   411→                out["tool_choice"] = {"type": "auto"}
+   412→   412→            elif choice == "required":
+   413→   413→                out["tool_choice"] = {"type": "any"}
+   414→   414→            elif isinstance(choice, dict) and choice.get("type") == "function":
+   415→   415→                out["tool_choice"] = {
+   416→   416→                    "type": "tool",
+   417→   417→                    "name": str(choice.get("function", {}).get("name", "")),
+   418→   418→                }
+   419→   419→            elif choice == "none":
+   420→   420→                # Anthropic has no "never use tools" toggle — drop them.
+   421→   421→                out.pop("tools", None)
+   422→   422→                out.pop("tool_choice", None)
+   423→   423→
+   424→   424→        dropped = [f for f in _ANTHROPIC_DROPPED_FIELDS if f in payload]
+   425→   425→        if dropped:
+   426→   426→            log.debug("Anthropic adapter dropping unsupported fields: %s", dropped)
+   427→   427→        return out
+   428→   428→
+   429→   429→    # ── Response translation ────────────────────────────────────────────
+   430→   430→    def translate_response(
+   431→   431→        self,
+   432→   432→        upstream_json: dict[str, Any],
+   433→   433→        request_payload: dict[str, Any],
+   434→   434→        model_cfg: dict[str, Any],
+   435→   435→    ) -> dict[str, Any]:
+   436→   436→        if upstream_json.get("type") == "error":
+   437→   437→            # Anthropic error envelope — pass through untouched; callers key
+   438→   438→            # fallback decisions off HTTP status, which is already non-200.
+   439→   439→            return upstream_json
+   440→   440→
+   441→   441→        text_parts: list[str] = []
+   442→   442→        tool_calls: list[dict[str, Any]] = []
+   443→   443→        for idx, block in enumerate(upstream_json.get("content") or []):
+   444→   444→            if not isinstance(block, dict):
+   445→   445→                continue
+   446→   446→            btype = block.get("type")
+   447→   447→            if btype == "text":
+   448→   448→                text_parts.append(str(block.get("text", "")))
+   449→   449→            elif btype == "tool_use":
+   450→   450→                tool_calls.append({
+   451→   451→                    "id": str(block.get("id", f"call_{idx}")),
+   452→   452→                    "type": "function",
+   453→   453→                    "function": {
+   454→   454→                        "name": str(block.get("name", "")),
+   455→   455→                        "arguments": json.dumps(block.get("input") or {}),
+   456→   456→                    },
+   457→   457→                })
+   458→   458→        message: dict[str, Any] = {"role": "assistant", "content": "".join(text_parts)}
+   459→   459→        if tool_calls:
+   460→   460→            message["tool_calls"] = tool_calls
+   461→   461→
+   462→   462→        usage_src = upstream_json.get("usage") or {}
+   463→   463→        prompt_tokens = int(usage_src.get("input_tokens", 0))
+   464→   464→        completion_tokens = int(usage_src.get("output_tokens", 0))
+   465→   465→        return {
+   466→   466→            "id": str(upstream_json.get("id", f"chatcmpl-anthropic-{now_epoch()}")),
+   467→   467→            "object": "chat.completion",
+   468→   468→            "created": now_epoch(),
+   469→   469→            "model": str(upstream_json.get("model", model_cfg.get("model", ""))),
+   470→   470→            "choices": [{
+   471→   471→                "index": 0,
+   472→   472→                "message": message,
+   473→   473→                "finish_reason": _STOP_REASON_MAP.get(
+   474→   474→                    upstream_json.get("stop_reason", "end_turn"), "stop"),
+   475→   475→            }],
+   476→   476→            "usage": {
+   477→   477→                "prompt_tokens": prompt_tokens,
+   478→   478→                "completion_tokens": completion_tokens,
+   479→   479→                "total_tokens": prompt_tokens + completion_tokens,
+   480→   480→            },
+   481→   481→        }
+   482→   482→
+   483→   483→    # ── Streaming synthesis ─────────────────────────────────────────────
+   484→   484→    def open_stream_translator(
+   485→   485→        self,
+   486→   486→        request_payload: dict[str, Any],
+   487→   487→        model_cfg: dict[str, Any],
+   488→   488→    ) -> StreamTranslator:
+   489→   489→        return AnthropicStreamTranslator(default_model=str(model_cfg.get("model", "")))
+   490→   490→
+   491→   491→
+   492→   492→class AnthropicStreamTranslator(StreamTranslator):
+   493→   493→    """Anthropic SSE events -> OpenAI chat.completion.chunk synthesis."""
+   494→   494→
+   495→   495→    def __init__(self, default_model: str = "") -> None:
+   496→   496→        self._default_model = default_model
+   497→   497→        self._pending_event = ""
+   498→   498→        self._id = ""
+   499→   499→        self._model = default_model
+   500→   500→        self._created = now_epoch()
+   501→   501→        self._finish_reason: str | None = None
+   502→   502→        self._usage: dict[str, int] | None = None
+   503→   503→        # tool_use block index -> {"id": ..., "name": ...}
+   504→   504→        self._tool_blocks: dict[int, dict[str, str]] = {}
+   505→   505→        self._block_index = 0
+   506→   506→
+   507→   507→    # ── chunk emitters ──────────────────────────────────────────────────
+   508→   508→    def _chunk(self, delta: dict[str, Any], finish: str | None = None) -> bytes:
+   509→   509→        payload = {
+   510→   510→            "id": self._id or f"chatcmpl-anthropic-{self._created}",
+   511→   511→            "object": "chat.completion.chunk",
+   512→   512→            "created": self._created,
+   513→   513→            "model": self._model,
+   514→   514→            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+   515→   515→        }
+   516→   516→        return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n".encode()
+   517→   517→
+   518→   518→    def _done(self) -> bytes:
+   519→   519→        return b"data: [DONE]\n\n"
+   520→   520→
+   521→   521→    def _error_chunks(self, err: dict[str, Any]) -> list[bytes]:
+   522→   522→        body = json.dumps({"error": err}, separators=(",", ":"))
+   523→   523→        return [f"data: {body}\n\n".encode(), self._done()]
+   524→   524→
+   525→   525→    # ── event handlers ──────────────────────────────────────────────────
+   526→   526→    def _on_message_start(self, data: dict[str, Any]) -> list[bytes]:
+   527→   527→        message = data.get("message") or {}
+   528→   528→        self._id = str(message.get("id", self._id))
+   529→   529→        self._model = str(message.get("model", self._default_model))
+   530→   530→        usage = message.get("usage") or {}
+   531→   531→        if "input_tokens" in usage:
+   532→   532→            self._usage = {"prompt_tokens": int(usage["input_tokens"]),
+   533→   533→                           "completion_tokens": 0}
+   534→   534→        # OpenAI convention: first chunk carries the role.
+   535→   535→        return [self._chunk({"role": "assistant", "content": ""})]
+   536→   536→
+   537→   537→    def _on_content_block_start(self, data: dict[str, Any]) -> list[bytes]:
+   538→   538→        block = data.get("content_block") or {}
+   539→   539→        self._block_index = int(data.get("index", 0))
+   540→   540→        if block.get("type") == "tool_use":
+   541→   541→            self._tool_blocks[self._block_index] = {
+   542→   542→                "id": str(block.get("id", "")),
+   543→   543→                "name": str(block.get("name", "")),
+   544→   544→            }
+   545→   545→            return [self._chunk({"tool_calls": [{
+   546→   546→                "index": self._block_index,
+   547→   547→                "id": str(block.get("id", "")),
+   548→   548→                "type": "function",
+   549→   549→                "function": {"name": str(block.get("name", "")), "arguments": ""},
+   550→   550→            }]})]
+   551→   551→        return []
+   552→   552→
+   553→   553→    def _on_content_block_delta(self, data: dict[str, Any]) -> list[bytes]:
+   554→   554→        delta = data.get("delta") or {}
+   555→   555→        dtype = delta.get("type")
+   556→   556→        if dtype == "text_delta":
+   557→   557→            text = str(delta.get("text", ""))
+   558→   558→            if text:
+   559→   559→                return [self._chunk({"content": text})]
+   560→   560→            return []
+   561→   561→        if dtype == "input_json_delta":
+   562→   562→            partial = str(delta.get("partial_json", ""))
+   563→   563→            if partial:
+   564→   564→                return [self._chunk({"tool_calls": [{
+   565→   565→                    "index": int(data.get("index", self._block_index)),
+   566→   566→                    "function": {"arguments": partial},
+   567→   567→                }]})]
+   568→   568→            return []
+   569→   569→        return []
+   570→   570→
+   571→   571→    def _on_message_delta(self, data: dict[str, Any]) -> list[bytes]:
+   572→   572→        delta = data.get("delta") or {}
+   573→   573→        if delta.get("stop_reason"):
+   574→   574→            self._finish_reason = _STOP_REASON_MAP.get(
+   575→   575→                str(delta["stop_reason"]), "stop")
+   576→   576→        usage = data.get("usage") or {}
+   577→   577→        if "output_tokens" in usage:
+   578→   578→            if self._usage is None:
+   579→   579→                self._usage = {"prompt_tokens": 0, "completion_tokens": 0}
+   580→   580→            self._usage["completion_tokens"] = int(usage["output_tokens"])
+   581→   581→        return []
+   582→   582→
+   583→   583→    def _on_message_stop(self, data: dict[str, Any]) -> list[bytes]:
+   584→   584→        chunks = [self._chunk({}, finish=self._finish_reason or "stop")]
+   585→   585→        if self._usage is not None:
+   586→   586→            total = self._usage["prompt_tokens"] + self._usage["completion_tokens"]
+   587→   587→            chunks.append(f"data: {json.dumps({
+   588→   588→                'id': self._id or f'chatcmpl-anthropic-{self._created}',
+   589→   589→                'object': 'chat.completion.chunk',
+   590→   590→                'created': self._created,
+   591→   591→                'model': self._model,
+   592→   592→                'choices': [],
+   593→   593→                'usage': {**self._usage, 'total_tokens': total},
+   594→   594→            }, separators=(',', ':'))}\n\n".encode())
+   595→   595→        chunks.append(self._done())
+   596→   596→        return chunks
+   597→   597→
+   598→   598→    # ── feed ────────────────────────────────────────────────────────────
+   599→   599→    def feed(self, line: str) -> list[bytes]:
+   600→   600→        if not line:
+   601→   601→            return []  # SSE framing — synthesized chunks carry their own
+   602→   602→        if line.startswith(":"):
+   603→   603→            return []  # SSE comment (keep-alive)
+   604→   604→        if line.startswith("event:"):
+   605→   605→            self._pending_event = line.removeprefix("event:").strip()
+   606→   606→            return []
+   607→   607→        if not line.startswith("data:"):
+   608→   608→            return []  # unknown protocol line — swallow, never forward
+   609→   609→
+   610→   610→        raw = line.removeprefix("data:").strip()
+   611→   611→        if raw == "[DONE]":  # defensive: upstream already in OpenAI shape
+   612→   612→            return [self._done()]
+   613→   613→        try:
+   614→   614→            data = json.loads(raw)
+   615→   615→        except json.JSONDecodeError:
+   616→   616→            log.debug("Anthropic stream: non-JSON data line dropped: %r", raw[:80])
+   617→   617→            return []
+   618→   618→        if not isinstance(data, dict):
+   619→   619→            return []
+   620→   620→
+   621→   621→        etype = str(data.get("type") or self._pending_event or "")
+   622→   622→        self._pending_event = ""
+   623→   623→        if etype == "message_start":
+   624→   624→            return self._on_message_start(data)
+   625→   625→        if etype == "content_block_start":
+   626→   626→            return self._on_content_block_start(data)
+   627→   627→        if etype == "content_block_delta":
+   628→   628→            return self._on_content_block_delta(data)
+   629→   629→        if etype == "content_block_stop":
+   630→   630→            return []
+   631→   631→        if etype == "message_delta":
+   632→   632→            return self._on_message_delta(data)
+   633→   633→        if etype == "message_stop":
+   634→   634→            return self._on_message_stop(data)
+   635→   635→        if etype == "ping":
+   636→   636→            return []
+   637→   637→        if etype == "error":
+   638→   638→            err = data.get("error") or {"message": "upstream stream error",
+   639→   639→                                        "type": "upstream_error"}
+   640→   640→            return self._error_chunks(err if isinstance(err, dict) else {"message": str(err)})
+   641→   641→        return []
+   642→   642→
+   643→   643→
+   644→   644→# ── Registry ────────────────────────────────────────────────────────────────
+   645→   645→PROVIDER_REGISTRY: dict[str, ProviderAdapter] = {
+   646→   646→    "openai": OpenAICompatAdapter(),
+   647→   647→    "anthropic": AnthropicAdapter(),
+   648→   648→}
+   649→   649→
+   650→   650→# Convenience names that all resolve to the OpenAI-compatible adapter —
+   651→   651→# every entry is a real OpenAI-compatible runtime, not a distinct protocol.
+   652→   652→PROVIDER_ALIASES: dict[str, str] = {
+   653→   653→    "openai_compat": "openai",
+   654→   654→    "openai-compatible": "openai",
+   655→   655→    "ollama": "openai",
+   656→   656→    "lmstudio": "openai",
+   657→   657→    "vllm": "openai",
+   658→   658→    "llamacpp": "openai",
+   659→   659→}
+   660→   660→
+   661→   661→
+   662→   662→def resolve_provider_name(raw: str) -> str:
+   663→   663→    """Canonical registry key for a configured provider name."""
+   664→   664→    name = str(raw or "openai").strip().lower()
+   665→   665→    return PROVIDER_ALIASES.get(name, name)
+   666→   666→
+   667→   667→
+   668→   668→def get_provider(model_cfg: dict[str, Any]) -> ProviderAdapter:
+   669→   669→    """Resolve the adapter for a category/fallback config dict. Fail-closed."""
+   670→   670→    canonical = resolve_provider_name(str((model_cfg or {}).get("provider") or "openai"))
+   671→   671→    adapter = PROVIDER_REGISTRY.get(canonical)
+   672→   672→    if adapter is None:
+   673→   673→        known = sorted(set(PROVIDER_REGISTRY) | set(PROVIDER_ALIASES))
+   674→   674→        raise AdapterError(
+   675→   675→            f"unknown provider {canonical!r} (known providers: {known})")
+   676→   676→    return adapter
+   677→   677→
+   678→   678→
+   679→   679→def provider_name(model_cfg: dict[str, Any]) -> str:
+   680→   680→    """Best-effort provider name for trace attribution (never raises)."""
+   681→   681→    try:
+   682→   682→        return get_provider(model_cfg).name
+   683→   683→    except AdapterError:
+   684→   684→        return str((model_cfg or {}).get("provider") or "openai")
+   685→   685→
+   686→   686→
+   687→   687→def validate_provider_config(cfg: dict[str, Any]) -> list[str]:
+   688→   688→    """Startup/hot-reload gate: every configured provider name must resolve."""
+   689→   689→    errors: list[str] = []
+   690→   690→    for cat_name, cat in (cfg.get("categories") or {}).items():
+   691→   691→        if not isinstance(cat, dict):
+   692→   692→            continue
+   693→   693→        for key in ("provider", "fallback_provider", "fallback2_provider"):
+   694→   694→            raw = str(cat.get(key) or "").strip().lower()
+   695→   695→            if raw and resolve_provider_name(raw) not in PROVIDER_REGISTRY:
+   696→   696→                errors.append(
+   697→   697→                    f"category '{cat_name}': unknown {key} {raw!r} "
+   698→   698→                    f"(known: {sorted(PROVIDER_REGISTRY)})")
+   699→   699→    return errors
+   700→   700→

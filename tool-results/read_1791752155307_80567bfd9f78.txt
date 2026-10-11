@@ -1,0 +1,614 @@
+     1→# Hermes Router-Proxy
+     2→
+     3→An intelligent LLM routing proxy that classifies prompts as "simple" or "complex" using a cheap local model, then transparently routes them to the right cloud model. **OpenAI API-compatible** — drop it in front of any OpenAI-compatible client.
+     4→
+     5→**The idea:** Not every query needs your most expensive model. Simple questions (chat, trivia, definitions) go to a fast/cheap model. Hard questions (code, debug, deploy) go to a smart/expensive model. A small classifier handles routing with ~200ms overhead.
+     6→
+     7→**Tested results** with `qwen2.5:3b` on Ollama: **9/10 accuracy**, **~200ms classification overhead**.
+     8→
+     9→---
+    10→
+    11→## Features
+    12→
+    13→- **Smart classification** — Uses a local flash model (e.g., `qwen2.5:3b` via Ollama) to classify each new prompt as `simple` or `complex`
+    14→- **TRACER surrogate classifier** — Offline-learned surrogate model (TF-IDF or MiniLM-L6-v2 embeddings) that handles 90%+ of classifications locally with ~1ms latency and zero LLM cost. Trained on production trace data with teacher agreement gating. Weekly auto-refit via cron
+    15→- **Sentence embeddings** — When `sentence-transformers` is installed, `all-MiniLM-L6-v2` (384-dim) embeddings provide richer semantic representations for the surrogate. Auto-selected with `--prefer-embeddings` flag
+    16→- **`/classifier/report` endpoint** — Live dashboard showing surrogate coverage, confidence distribution, per-model routing stats, hourly drift timeline, and fallback usage. Supports `?format=html` for dark-themed visualization
+    17→- **Session awareness** — Classifies only the first message in a conversation. Follow-ups reuse the cached tier with sub-millisecond keyword deviation detection
+    18→- **Keyword overrides** — "implement", "debug", "deploy" always route complex. "thanks", "lol", "how are you" always route simple. These bypass the classifier entirely
+    19→- **Fuzzy keyword matching** — Typo-tolerant keyword detection using normalized substring matching and Levenshtein distance (≤1 edit)
+    20→- **OpenAI-compatible endpoint** — Drop-in replacement at `POST /v1/chat/completions`. Works with any OpenAI SDK, Hermes Agent, or compatible client
+    21→- **Full multimodal support** — Handles image+text payloads (array content messages)
+    22→- **Health endpoint** — `GET /health` for liveness checks and session count monitoring
+    23→
+    24→### Resilience
+    25→
+    26→- **Multi-tier fallback cascade** — Primary → fallback1 → fallback2, each with independent base URL and API key
+    27→- **API key rotation** — Automatic retry with alternate keys on HTTP 429 at every tier (primary, fallback1, fallback2)
+    28→- **503 retry with exponential backoff** — Sync path retries HTTP 503 up to 3x (2s/4s/8s) before escalating
+    29→- **Transport retry** — Retryable errors (ConnectError, RemoteProtocolError, ReadTimeout, ConnectTimeout) retry up to 3x with 1s backoff
+    30→- **Circuit breakers** — Per-endpoint breaker trips after N consecutive 429s/5xx, recovers automatically after a configurable timeout (half-open state)
+    31→
+    32→### Streaming Resilience (Transparent Proxy)
+    33→
+    34→The router-proxy acts as a **transparent SSE proxy** — no internal retry loops on the streaming path:
+    35→
+    36→- **Clean cut on failure** — When the inner stream breaks, the outer SSE is immediately closed with `data: [DONE]`. No backoff, no silence.
+    37→- **Delegated retry** — The Hermes gateway's own `HERMES_STREAM_RETRIES` mechanism detects the clean close and reconnects with a fresh request.
+    38→- **3-strike fallback** — A per-session failure counter tracks consecutive breaks. Only after **3 consecutive failures** does the next gateway retry skip the primary model and go directly to fallback. This means the router tries hard to reconnect to the primary (like a direct connection would), only downgrading when the endpoint is genuinely unhealthy.
+    39→- **Auto-recovery** — A successful stream immediately resets the counter to zero.
+    40→
+    41→### Observability
+    42→
+    43→- **Prometheus-compatible metrics** — `GET /metrics` with counters for requests by tier, classifier calls/latency, cache hits, 429s by tier, fallback usage, streaming requests, errors, active sessions, open circuits
+    44→- **JSON structured logging** — `LOG_FORMAT=json` env var enables one-line JSON logs for both router and uvicorn
+    45→- **Structured JSONL trace logging** — Every routing decision (classify, cache hit, deviation, fallback, circuit breaker, key rotation) is emitted as a JSON line to a date-stamped trace file. Enables full audit trail and post-hoc analysis of classifier behavior. See [Trace Logging](#trace-logging) below.
+    46→- **Admin API** — `POST /reload` (hot-reload config without restart), `GET/DELETE /admin/sessions` (inspect/evict cached sessions), `GET /admin/config` (inspect live config), `GET /circuits` + `POST /circuits/reset` (circuit breaker management)
+    47→
+    48→### Security & Compatibility
+    49→
+    50→- **CORS** — Configurable via `CORS_ORIGINS` env var (defaults to `*`)
+    51→- **API key auth** — `ROUTER_PROXY_API_KEY` env var protects admin/metrics/circuit endpoints; `/health` always open, `/v1/chat/completions` optional
+    52→- **Profile-aware classification** — Reads both `USER.md` and `MEMORY.md` (your agent persona + durable memory) and injects a 2–3 sentence summary into the classifier prompt
+    53→
+    54→---
+    55→
+    56→## Architecture
+    57→
+    58→```
+    59→User → Hermes Agent → router-proxy (localhost:8766)
+    60→                           │
+    61→                    ┌──────┴──────┐
+    62→                    │  classifier  │
+    63→                    │  (2-stage)   │
+    64→                    │              │
+    65→                    │ surrogate    │ ← ~1ms, zero-cost
+    66→                    │ ↓ (low conf) │
+    67→                    │ qwen2.5:3b   │ ← ~200ms fallback
+    68→                    └──────┬──────┘
+    69→                           │
+    70→              ┌────────────┴────────────┐
+    71→              ↓                         ↓
+    72→        simple model              complex model
+    73→   (e.g. deepseek-v4-flash)    (e.g. deepseek-v4-pro)
+    74→                                   │
+    75→              ┌────────────────────┼────────────────────┐
+    76→              ↓                    ↓                    ↓
+    77→        fallback1             fallback2            alt keys
+    78→   (e.g. glm-5.1)         (e.g. big-pickle)     (key rotation)
+    79→```
+    80→
+    81→---
+    82→
+    83→## How It Works
+    84→
+    85→### Routing Pipeline
+    86→
+    87→1. **New session** — First message is sent to the flash classifier model. It reads the prompt (with a profile hint from `USER.md` + `MEMORY.md`) and returns `simple` or `complex`. The tier is cached with a configurable timeout.
+    88→
+    89→2. **Follow-up messages** — The cached tier is reused instantly. The router scans for escalation keywords (e.g., "fix", "error", "why doesn't this work") or de-escalation keywords (e.g., "thanks", "ok"). If a keyword is detected, it re-classifies and potentially switches tiers mid-conversation.
+    90→
+    91→3. **Model call** — The request payload (with full message history) is forwarded to the appropriate model endpoint. The `model` field in the payload is overwritten to match the routed model.
+    92→
+    93→4. **Fallback cascade** — If the primary model fails, the request retries against fallback1. If that also fails, fallback2 is tried. If all fail, a 502 error is returned with upstream context.
+    94→
+    95→5. **Key rotation at every tier** — If any tier returns HTTP 429, the alternate key for that tier is tried automatically before falling through.
+    96→
+    97→6. **Circuit breakers** — After N consecutive 429s from an endpoint within a sliding window, the circuit opens and that endpoint is skipped entirely for X seconds (configurable recovery timeout). After recovery, a single success in half-open state closes the circuit.
+    98→
+    99→### Session Lifecycle
+   100→
+   101→```
+   102→┌─────────────┐     ┌─────────────┐     ┌──────────────┐
+   103→│ "What time  │     │ "Also, can  │     │ "Actually,   │
+   104→│  is it?"    │────▶│  you write  │────▶│  write a      │
+   105→│ → simple    │     │  me a bash  │     │  deployment   │
+   106→│  (cached)   │     │  script?"   │     │  script?"     │
+   107→└─────────────┘     │ → keyword   │     │ → keyword    │
+   108→                    │   deviation │     │   deviation  │
+   109→                    │   detected  │     │   detected   │
+   110→                    │ → reclass   │     │ → reclass    │
+   111→                    │ → complex   │     │ → complex    │
+   112→                    └─────────────┘     └──────────────┘
+   113→```
+   114→
+   115→Sessions expire after a configurable timeout (default: 5 minutes), triggering re-classification on the next message.
+   116→
+   117→---
+   118→
+   119→## Setup
+   120→
+   121→```bash
+   122→# Clone
+   123→git clone https://github.com/kjames2001/hermes-router-proxy.git
+   124→cd hermes-router-proxy
+   125→
+   126→# Copy and edit config
+   127→cp router_config.example.yaml router_config.yaml
+   128→# Edit router_config.yaml with your models and API keys
+   129→
+   130→# Install dependencies
+   131→pip install httpx uvicorn fastapi pyyaml
+   132→
+   133→# Run
+   134→python server.py
+   135→```
+   136→
+   137→### Systemd Service
+   138→
+   139→```bash
+   140→sudo cp router-config/systemd/hermes-router.service /etc/systemd/system/
+   141→sudo systemctl daemon-reload
+   142→sudo systemctl enable --now hermes-router
+   143→```
+   144→
+   145→---
+   146→
+   147→## Configuration
+   148→
+   149→See `router_config.example.yaml` for the full annotated template. Key sections:
+   150→
+   151→### Server
+   152→
+   153→```yaml
+   154→server:
+   155→  host: "127.0.0.1"
+   156→  port: 8766
+   157→```
+   158→
+   159→### Classifier
+   160→
+   161→```yaml
+   162→classifier:
+   163→  model: "qwen2.5:3b"
+   164→  base_url: "http://localhost:11434/v1"
+   165→  api_key_env: ""              # Ollama doesn't need auth
+   166→  session_timeout_minutes: 5   # Cache expiry
+   167→  system_prompt: "..."          # Classification prompt template
+   168→  profile_hint: ""              # Auto-filled from USER.md + MEMORY.md on first run
+   169→```
+   170→
+   171→### Models (with fallback cascade + key rotation)
+   172→
+   173→```yaml
+   174→models:
+   175→  simple:
+   176→    model: "deepseek-v4-flash"
+   177→    base_url: "https://api.example.com/v1"
+   178→    api_key_env: "PROVIDER_API_KEY"
+   179→    alternate_key_env: ""          # Optional — key rotation on 429
+   180→    fallback_model: "gpt-4o-mini"  # Optional fallback1
+   181→    fallback_base_url: "https://api.openai.com/v1"
+   182→    fallback_key_env: "OPENAI_API_KEY"
+   183→    fallback_alternate_key_env: "" # Optional — key rotation on fallback1 429
+   184→    fallback2_model: "claude-haiku" # Optional fallback2 (last resort)
+   185→    fallback2_base_url: "https://api.anthropic.com/v1"
+   186→    fallback2_key_env: "ANTHROPIC_API_KEY"
+   187→    fallback2_alternate_key_env: "" # Optional — key rotation on fallback2 429
+   188→    timeout_seconds: 120
+   189→
+   190→  complex:
+   191→    model: "deepseek-v4-pro"
+   192→    # ... same structure as simple
+   193→```
+   194→
+   195→### Provider Adapters (Stage 2)
+   196→
+   197→Every category (and each fallback) dispatches through a **provider adapter** selected by `provider:`. The external surface stays OpenAI-compatible; translation lives upstream-side.
+   198→
+   199→| Provider | Protocol | Use for |
+   200→|----------|----------|---------|
+   201→| `openai` (default) | `/v1/chat/completions` | OpenAI, Ollama, LM Studio, vLLM, llama.cpp, aggregators (aliases: `ollama`, `lmstudio`, `vllm`, `llamacpp`, `openai_compat`) |
+   202→| `anthropic` | `/v1/messages` | Anthropic Messages API — full request/response translation, SSE synthesis to OpenAI chunks, tool-call round trips |
+   203→
+   204→```yaml
+   205→categories:
+   206→  agent:
+   207→    provider: anthropic            # adapter selection (fail-closed: unknown names refuse to start)
+   208→    model: claude-sonnet-4-5
+   209→    base_url: https://api.anthropic.com   # host root — adapter appends /v1/messages
+   210→    api_key_env: ANTHROPIC_API_KEY
+   211→    max_tokens_default: 8192       # Anthropic requires max_tokens; used when client omits it
+   212→    fallback_model: deepseek-v4-pro
+   213→    fallback_base_url: https://ollama.com/v1
+   214→    fallback_provider: openai      # fallbacks may cross protocols; unset inherits primary
+   215→```
+   216→
+   217→Introspect the live registry and per-category resolution at `GET /admin/providers` (auth required). Trace `route` events carry `provider` attribution; non-default providers annotate success responses with `hermes_router.provider`. Adapter limitations (documented in `providers.py`): unsupported OpenAI fields (`n`, `logprobs`, `response_format`, ...) are dropped with a debug log; `tool_choice: "none"` drops tools entirely; images accept data URIs and http(s) URLs.
+   218→
+   219→### Billing Plane (Stage 4)
+   220→
+   221→Every successful upstream completion becomes **one append-only, hash-chained cost record** in a SQLite (WAL) ledger: model, provider, key attribution (pool key ids), virtual-key attribution, token counts, integer micro-USD costs, and the exact price snapshot used. Records are linked `row_hash = SHA-256(canonical_json(record))` (or HMAC-SHA256 when `hmac_key_env` is set), so field edits, row deletions, and tail truncation are all detectable — `GET /admin/ledger/verify` recomputes the chain live, and `python -m ledger verify` does it offline. Money math is integer-only end to end: prices are stored as nano-USD per million tokens, costs accumulate as micro-USD — no floating-point drift.
+   222→
+   223→**Virtual keys** (`vk-<32 hex>`, plaintext shown once, only the SHA-256 stored) attribute downstream traffic per subscriber. Each request presented with a virtual key is checked **before routing**: if its in-window spend (or token count) reached the budget, the router answers `402 budget_exceeded` and the upstream is never contacted. Virtual keys are inference-only — every admin surface and `/metrics` reject them with `403 admin_only`.
+   224→
+   225→```yaml
+   226→ledger:
+   227→  enabled: true
+   228→  db_path: .router/ledger.sqlite3
+   229→  hmac_key_env: ''            # env NAME or ks:<alias> — upgrades the chain to HMAC
+   230→
+   231→pricing:
+   232→  default: {input_per_mtok: 0.5, output_per_mtok: 1.5}
+   233→  entries:
+   234→    glm-4.7: {input_per_mtok: 0.6, output_per_mtok: 2.2}
+   235→    local-free-model: {input_per_mtok: 0.0, output_per_mtok: 0.0, free: true}
+   236→```
+   237→
+   238→Manage subscribers and inspect spend (admin key required):
+   239→
+   240→```bash
+   241→# create (token printed exactly once)
+   242→curl -X POST /admin/virtual_keys -H "Authorization: Bearer $ADMIN" \
+   243→     -d '{"name": "subscriber-a", "budget_mode": "cost_micros",
+   244→          "budget_limit": 5000000, "budget_period": "month"}'
+   245→# in-window spend per key
+   246→curl /admin/virtual_keys -H "Authorization: Bearer $ADMIN"
+   247→# aggregate spend by model / key / session / day
+   248→curl "/admin/ledger/summary?group_by=model" -H "Authorization: Bearer $ADMIN"
+   249→# tamper evidence
+   250→curl /admin/ledger/verify -H "Authorization: Bearer $ADMIN"
+   251→```
+   252→
+   253→Ledger failures never break proxying — a failed append is counted (`ledger_append_failures_total`) and logged, and the request still completes. With `ledger.enabled: false` the whole plane is inert (admin ledger endpoints answer `409 ledger_disabled`).
+   254→
+   255→### Cost Guard (Stage 5)
+   256→
+   257→Admission control sits **between the Stage 4 budget gate and upstream dispatch** (a spent budget still reports `402`, not `429`): sliding-window limiters first, then a token-bucket pacer. Rejected requests never reach a provider.
+   258→
+   259→* **Limiters** are true sliding windows in three scopes: `principal` (per virtual key; the gateway admin key is exempt, mirroring the budget gate), `pool` (per key-pool ceiling enforced at the pooled dispatch door — a blocked attempt behaves exactly like pool exhaustion, so the fallback cascade advances behind a synthetic 429), and `global` (every request, admin included). Each limiter sets exactly one dimension: `requests` or `tokens`.
+   260→* **Estimate-to-actual reconciliation** — token windows admit a prompt estimate (`chars / estimate_chars_per_token`); when the completion's real usage lands at the ledger choke point, a signed correction swaps the estimate for the actual total, so windows hold exact usage. Pool windows keep the estimate on purpose (each upstream attempt genuinely consumed prompt tokens). Drift is reported for the R6 reconciliation audit.
+   261→* **Pacer** — `max_burst` immediate admits, then a steady `requests_per_second`, so bursts smooth out instead of tripping provider 429s.
+   262→* **Billing-leak watchdog** — upstream `401`/`402` (configurable) are recorded as billing signals; the report cross-checks completions against ledger appends (`billing_visibility: ok | leaking`).
+   263→
+   264→```yaml
+   265→cost_guard:
+   266→  enabled: true
+   267→  estimate_chars_per_token: 4
+   268→  limiters:
+   269→    - {name: per-key-rpm, scope: principal, requests: 30, window_seconds: 60}
+   270→    - {name: per-key-tpm, scope: principal, tokens: 60000, window_seconds: 60}
+   271→    - {name: tier-rpd, scope: pool, requests: 14400, window_seconds: 86400}
+   272→    - {name: global-safety, scope: global, requests: 600, window_seconds: 60}
+   273→  pacer: {requests_per_second: 10, max_burst: 20}
+   274→  watchdog: {statuses: [401, 402]}
+   275→```
+   276→
+   277→A blocked request returns `429 cost_guard_rate_limited` with the full limiter verdict (limiter, scope, dimension, limit, used, retry hint). Live state — window loads per identity, admits/blocks, pacer waits, watchdog events, reconciliation counters — is one call away:
+   278→
+   279→```bash
+   280→curl /admin/costguard -H "Authorization: Bearer $ADMIN"
+   281→```
+   282→
+   283→Invalid `cost_guard` configuration refuses startup and hot-reload (fail-closed); an absent section disables the guard with zero behavior change.
+   284→
+   285→### Operations Plane (Stage 6)
+   286→
+   287→**Dashboard** — `GET /dashboard` (admin key, browser): status cards, active alerts, spend by model / key / day, virtual-key budgets with usage bars, a paginated ledger browser (`?page=N`, `?vk=<id>`), pool availability, circuit states, cost-guard summary and the free-tier catalog on one page. `?refresh=30..3600` adds auto-refresh, `?format=json` returns the exact snapshot the page renders. Zero external assets by design — inline CSS, no CDN, no JavaScript — so it renders in air-gapped browsers and can never leak an admin session to a third-party asset host.
+   288→
+   289→**Alerting** — rule-based alerts evaluated on every dashboard/status/alerts call (pull-model: point your uptime checker at `/admin/status` and that poll *is* the alert heartbeat):
+   290→
+   291→| Rule | Fires when | Severity |
+   292→|---|---|---|
+   293→| `budget_threshold` | a virtual-key budget is ≥ 80% consumed (warning) or exhausted/blocked (critical) | warning / critical |
+   294→| `pool_exhaustion` | a pool has keys but none available | critical |
+   295→| `circuit_open` | a circuit breaker is open | warning |
+   296→| `billing_leak` | upstream 401/402 observed within the leak window | critical |
+   297→| `ledger_append_failures` | ledger writes have failed since boot | critical |
+   298→| `ledger_verify` (opt-in, default off) | the hash chain fails verification — O(n) scan, cached by record count | critical |
+   299→
+   300→Transitions fire an optional `webhook_url` exactly once per raise/clear (`{"event": "raised", "alert": {...}}`), fail-soft — delivery failures are counted in `/metrics` and never break a request. Verify the pipe with `POST /admin/alerts/test`.
+   301→
+   302→```yaml
+   303→alerts:
+   304→  enabled: true
+   305→  budget_warn_threshold: 0.8
+   306→  billing_leak_window_seconds: 900
+   307→  rules: {budget_threshold: true, pool_exhaustion: true, circuit_open: true,
+   308→          billing_leak: true, ledger_append_failures: true, ledger_verify: false}
+   309→  webhook_url: ""              # optional http(s) target
+   310→```
+   311→
+   312→**Runbook** — day-2 operations (deploy, key rotation, pool unlock, budget changes, backup/restore, ledger-tamper incidents, alert triage, failure drills) are documented in [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
+   313→
+   314→### Circuit Breaker
+   315→
+   316→```yaml
+   317→circuit_breaker:
+   318→  failure_threshold: 3       # Consecutive 429s before tripping
+   319→  recovery_timeout_sec: 30   # How long circuit stays open
+   320→  window_sec: 60             # Sliding window for counting failures
+   321→```
+   322→
+   323→### Routing Keywords
+   324→
+   325→```yaml
+   326→routing:
+   327→  escalation_keywords:
+   328→    - implement - debug - deploy - configure - fix
+   329→    - error - script - code - automation - server
+   330→  de_escalation_keywords:
+   331→    - thanks - thank - lol - ok - cool - nice
+   332→    - good morning - how are you - hello - hi
+   333→```
+   334→
+   335→### Persona (reads both USER.md + MEMORY.md)
+   336→
+   337→```yaml
+   338→persona:
+   339→  user_path: "~/.hermes/USER.md"      # Who the user is
+   340→  memory_path: "~/.hermes/MEMORY.md"  # Durable facts & rules
+   341→  max_context_chars: 800              # Max chars read for hint extraction
+   342→```
+   343→
+   344→### Environment Variables
+   345→
+   346→| Variable | Purpose | Default |
+   347→|---|---|---|
+   348→| `ROUTER_PROXY_API_KEY` | Auth for admin/metrics/circuit endpoints | none (open) |
+   349→| `LOG_FORMAT` | Set to `json` for structured JSON logging | plain text |
+   350→| `CORS_ORIGINS` | Comma-separated allowed origins | `*` |
+   351→| `TRACE_LOG_DIR` | Directory for JSONL trace files | `./traces` |
+   352→| `TRACE_LOG_MAX_BYTES` | Max bytes per trace file before rotation | `10485760` (10 MB) |
+   353→| `TRACE_LOG_BACKUPS` | Number of rotated trace files to keep | `5` |
+   354→| `TRACE_LOG_ENABLED` | Set to `false` or `0` to disable trace logging | `true` |
+   355→
+   356→---
+   357→
+   358→## API Endpoints
+   359→
+   360→| Endpoint | Method | Auth | Description |
+   361→|---|---|---|---|
+   362→| `/v1/chat/completions` | POST | Optional | OpenAI-compatible chat completions (routed) |
+   363→| `/health` | GET | None | Liveness check + active session count |
+   364→| `/metrics` | GET | Required | Prometheus-compatible metrics |
+   365→| `/reload` | POST | Required | Hot-reload `router_config.yaml` without restart |
+   366→| `/admin/sessions` | GET | Required | List all cached sessions with tier + age |
+   367→| `/admin/sessions/{key}` | DELETE | Required | Force-evict a cached session |
+   368→| `/admin/config` | GET | Required | Show live config (env var names only, no secrets) |
+   369→| `/admin/providers` | GET | Required | Provider registry + per-category adapter resolution (Stage 2) |
+   370→| `/admin/pools` | GET | Required | Key-pool state: keys, counters, cooldowns (Stage 3) |
+   371→| `/admin/pools/{name}/unlock` | POST | Required | Lift a quarantine/cooldown on a pooled key (Stage 3) |
+   372→| `/admin/catalog` | GET | Required | Free-tier catalog snapshot + refresh status (Stage 3) |
+   373→| `/admin/catalog/refresh` | POST | Required | Pull a fresh catalog (opt-in remote) (Stage 3) |
+   374→| `/admin/virtual_keys` | POST | GET | Required | Create / list subscriber virtual keys with in-window spend (Stage 4) |
+   375→| `/admin/virtual_keys/{id}` | PATCH | DELETE | Required | Update budget/enabled / revoke a virtual key (Stage 4) |
+   376→| `/admin/ledger/verify` | GET | Required | Recompute the full hash chain — tamper evidence (Stage 4) |
+   377→| `/admin/ledger/records` | GET | Required | Recent cost records; `?virtual_key_id=` filters per subscriber (Stage 4) |
+   378→| `/admin/ledger/summary` | GET | Required | Aggregate spend: `?group_by=model\|key\|session\|day` (Stage 4) |
+   379→| `/admin/costguard` | GET | Required | Cost-guard snapshot: limiters, window loads, pacer, watchdog, reconciliation (Stage 5) |
+   380→| `/dashboard` | GET | Required | Operations dashboard: status, spend, budgets, ledger browser, alerts — `?format=json`, `?page=N`, `?vk=`, `?refresh=` (Stage 6) |
+   381→| `/admin/status` | GET | Required | Light JSON status for monitoring polls; each poll drives alert evaluation (Stage 6) |
+   382→| `/admin/alerts` | GET | Required | Evaluate alert rules now: active alerts, history, config echo (Stage 6) |
+   383→| `/admin/alerts/test` | POST | Required | Push a synthetic event through the webhook pipe (Stage 6) |
+   384→| `/circuits` | GET | Required | List all circuit breaker states |
+   385→| `/circuits/reset` | POST | Required | Reset all circuit breakers to closed |
+   386→| `/classifier/report` | GET | Required | Surrogate coverage, confidence distribution, routing stats, drift timeline. `?format=html` for dark-themed dashboard |
+   387→
+   388→The `/v1/chat/completions` endpoint accepts the standard OpenAI chat completions request body (`model`, `messages`, `temperature`, `stream`, etc.). The `model` field is overwritten by the router based on classification.
+   389→
+   390→### Authentication
+   391→
+   392→By default, the router-proxy is **open** (no auth required for `/v1/chat/completions` or `/health`). To protect admin, metrics, and circuit endpoints:
+   393→
+   394→```bash
+   395→# Generate a key
+   396→python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+   397→
+   398→# Set it
+   399→echo 'ROUTER_PROXY_API_KEY=your-secret-key-here' >> ~/.hermes/.env
+   400→```
+   401→
+   402→Clients must send the key as a Bearer token:
+   403→```
+   404→Authorization: Bearer your-secret-key-here
+   405→```
+   406→
+   407→If the env var is unset or empty, admin endpoints **reject all requests** (not open). The `/health` and `/v1/chat/completions` endpoints remain available.
+   408→
+   409→---
+   410→
+   411→## Point Hermes At It
+   412→
+   413→In `~/.hermes/config.yaml`:
+   414→
+   415→```yaml
+   416→model:
+   417→  default: deepseek-v4-pro          # Primary model — router proxies to this or fallback
+   418→  provider: auto-router             # Routes through the proxy
+   419→
+   420→# ── Custom provider block ───────────────────────────────────────────────────
+   421→custom_providers:
+   422→- name: auto-router
+   423→  base_url: http://localhost:8766/v1
+   424→  model: deepseek-v4-pro            # Must match one of the configured tier models
+   425→
+   426→# ── Fallback chain (gateway-level, fires if router-proxy is unreachable) ────
+   427→fallback_providers:
+   428→- provider: nous
+   429→  model: qwen/qwen3.6-plus
+   430→- provider: opencode-zen
+   431→  model: big-pickle
+   432→```
+   433→
+   434→Then restart the Hermes gateway.
+   435→
+   436→---
+   437→
+   438→## Docker Deployment
+   439→
+   440→The router-proxy can run as a Docker container on any host with Docker Engine.
+   441→
+   442→### Build & Run
+   443→
+   444→```bash
+   445→# Build the image
+   446→docker build -t hermes-router:latest .
+   447→
+   448→# Run (mount your config + env)
+   449→docker run -d --name hermes-router --restart unless-stopped \
+   450→  -p 8766:8766 \
+   451→  -v /path/to/router_config.yaml:/app/router_config.yaml:ro \
+   452→  --env-file /root/.hermes/.env \
+   453→  hermes-router:latest
+   454→```
+   455→
+   456→### Docker Compose
+   457→
+   458→The repo ships a hardened compose profile (`docker-compose.yaml`): loopback-only port mapping (`127.0.0.1:8766:8766` — widen explicitly if you mean to), 512 MB / 1 CPU caps with swap disabled, a stdlib `/health` healthcheck, `no-new-privileges`, all capabilities dropped, a read-only rootfs, size-capped logs, and a named `router-state` volume so the ledger, keystore and traces survive redeploys.
+   459→
+   460→```bash
+   461→docker compose config    # validate (structure also pinned by tests/test_deploy.py)
+   462→docker compose up -d
+   463→curl -fsS localhost:8766/health
+   464→```
+   465→
+   466→> **Note:** The default image comes with `router_config.example.yaml` as the config. Mount your real `router_config.yaml` to override. The env file needs the API keys and optionally `ROUTER_PROXY_API_KEY` for auth, `CORS_ORIGINS` for CORS, and `LOG_FORMAT` for JSON logging.
+   467→
+   468→---
+   469→
+   470→## Classifier Performance
+   471→
+   472→### LLM Classifier
+   473→
+   474→Tested with `qwen2.5:3b` on Ollama:
+   475→- **Accuracy:** 9/10 correct classifications
+   476→- **Overhead:** ~200ms average per classification
+   477→- **Misses:** Ambiguous queries ("What time is it?") — easily patched with keyword rules
+   478→
+   479→### TRACER Surrogate Classifier
+   480→
+   481→Inspired by [TRACER (Trace-Based Adaptive Cost-Efficient Routing for LLM Classification)](https://github.com/adrida/tracer) — an offline-learned surrogate model that handles the majority of classifications locally, eliminating LLM classifier calls for most requests.
+   482→
+   483→**How it works:**
+   484→1. Production trace data (`classify` + `cache_hit` events) is collected continuously
+   485→2. A weekly cron job (`refit_surrogate.sh`) refits TF-IDF and sentence-embedding classifiers against the LLM teacher labels
+   486→3. The best candidate (by cross-validated accuracy) is saved as `.router/surrogate/pipeline.joblib`
+   487→4. At inference time, the surrogate classifies requests with ~1ms latency and zero LLM cost
+   488→5. A calibrated acceptor gate rejects low-confidence predictions, falling back to the LLM classifier
+   489→
+   490→**Current surrogate:** `embeddings_lr` (all-MiniLM-L6-v2 + LogisticRegression)
+   491→- CV accuracy: 1.0000 (11 traces — will improve with more data)
+   492→- Coverage: 100% of traffic handled locally
+   493→- Teacher agreement: 100%
+   494→
+   495→**Key difference from TRACER:** Our router-proxy implements TRACER's trace-based adaptive routing concept but with a different architecture — we use a dual-tier (simple/complex) classifier with keyword deviation detection, session caching, and a streaming 3-tier fallback cascade with circuit breakers and key rotation. TRACER focuses on multi-class routing with a k-NN + linear probe surrogate; we use TF-IDF/embeddings + LR with teacher agreement gating.
+   496→
+   497→**Fitting the surrogate:**
+   498→
+   499→```bash
+   500→# Default (best CV accuracy wins)
+   501→python fit_surrogate.py
+   502→
+   503→# Prefer sentence embeddings when within 5% of TF-IDF accuracy
+   504→python fit_surrogate.py --prefer-embeddings
+   505→
+   506→# Custom teacher agreement target
+   507→python fit_surrogate.py --target 0.98
+   508→```
+   509→
+   510→**Weekly auto-refit (cron):**
+   511→
+   512→A cron job runs `refit_surrogate.sh` weekly — reads traces, refits the surrogate, restarts the proxy, and runs a smoke test.
+   513→
+   514→---
+   515→
+   516→## Monitoring
+   517→
+   518→Start with the operations dashboard (`GET /dashboard`, admin key) and the [runbook](docs/RUNBOOK.md); the alerting heartbeat pattern (poll `/admin/status`) is documented there.
+   519→
+   520→### Plain text (default)
+   521→
+   522→```
+   523→2026-05-10 13:33:00,123 [router] INFO Routing session a1b2c3 → simple (deepseek-v4-flash)
+   524→2026-05-10 13:33:00,456 [router] INFO Deviation: escalation keyword 'debug' matched
+   525→2026-05-10 13:33:00,789 [router] INFO Session a1b2c3 tier changed: simple → complex
+   526→2026-05-10 13:33:01,012 [router] WARNING Primary key rate-limited (429) - switching to alternate key
+   527→```
+   528→
+   529→### JSON (`LOG_FORMAT=json`)
+   530→
+   531→```json
+   532→{"timestamp":"2026-05-10T13:33:00","level":"INFO","logger":"hermes-router","module":"server","line":123,"message":"Routing session a1b2c3 → simple (deepseek-v4-flash)"}
+   533→```
+   534→
+   535→### Metrics (`GET /metrics`)
+   536→
+   537→```
+   538→hermes_router_requests_total{tier="simple"} 15234
+   539→hermes_router_requests_total{tier="complex"} 3892
+   540→hermes_router_classifier_calls_total 4201
+   541→hermes_router_classifier_latency_ms_avg 187
+   542→hermes_router_cache_hits_total 14826
+   543→hermes_router_429_total{tier="complex"} 3
+   544→hermes_router_fallback_used_total{level="1"} 12
+   545→hermes_router_fallback_used_total{level="2"} 2
+   546→hermes_router_circuits_open 1
+   547→hermes_router_sessions_active 8
+   548→```
+   549→
+   550→### Trace Logging (JSONL)
+   551→
+   552→Every routing decision is emitted as a structured JSON line to a rotating trace log. This provides a full audit trail for debugging classifier accuracy, analyzing routing patterns, and post-hoc investigation.
+   553→
+   554→**Configuration (environment variables):**
+   555→
+   556→| Variable | Purpose | Default |
+   557→|---|---|---|
+   558→| `TRACE_LOG_DIR` | Directory for trace files | `./traces` |
+   559→| `TRACE_LOG_MAX_BYTES` | Max bytes per file before rotation | `10485760` (10 MB) |
+   560→| `TRACE_LOG_BACKUPS` | Number of rotated files to keep | `5` |
+   561→| `TRACE_LOG_ENABLED` | Set to `false` or `0` to disable | `true` |
+   562→
+   563→**Trace file format:**
+   564→
+   565→Files are named `router-trace-YYYYMMDD.jsonl` (one per day) and each line is a JSON object:
+   566→
+   567→```json
+   568→{"ts":"2026-05-13T09:15:23.456Z","event":"classify","session_key":"a1b2c3","classifier_result":"complex","latency_ms":210.5,"tier":"complex","model":"deepseek-v4-pro","is_first":true}
+   569→{"ts":"2026-05-13T09:15:24.100Z","event":"cache_hit","session_key":"a1b2c3","tier":"simple","model":"deepseek-v4-flash","age_sec":45.2}
+   570→{"ts":"2026-05-13T09:15:25.200Z","event":"deviation","session_key":"d4e5f6","keyword":"debug","direction":"escalation","previous_tier":"simple","new_tier":"complex","model":"deepseek-v4-pro"}
+   571→{"ts":"2026-05-13T09:15:26.300Z","event":"route","session_key":"a1b2c3","tier":"complex","model":"deepseek-v4-pro","upstream_status":200,"stream":true}
+   572→{"ts":"2026-05-13T09:15:27.400Z","event":"circuit","base_url":"https://api.example.com/v1","old_state":"closed","new_state":"open","failures":3}
+   573→{"ts":"2026-05-13T09:15:28.500Z","event":"key_rotation","base_url":"https://api.example.com/v1","tier":"complex","reason":"429_rate_limit"}
+   574→{"ts":"2026-05-13T09:15:29.600Z","event":"stream_error","session_key":"a1b2c3","model":"deepseek-v4-pro","error":"RemoteProtocolError: Connection lost","failure_count":2,"max_failures":3}
+   575→```
+   576→
+   577→**Event types:**
+   578→
+   579→| Event | When emitted | Key fields |
+   580→|---|---|---|
+   581→| `classify` | Flash model classifies a prompt | `session_key`, `classifier_result`, `latency_ms`, `tier`, `model`, `is_first` |
+   582→| `cache_hit` | Reused cached tier for follow-up | `session_key`, `tier`, `model`, `age_sec` |
+   583→| `deviation` | Keyword match changes tier mid-session | `keyword`, `direction` (escalation/de_escalation), `previous_tier`, `new_tier` |
+   584→| `route` | Request forwarded to upstream model | `session_key`, `tier`, `model`, `upstream_status`, `stream`, `fallback_level`, `fallback_model` |
+   585→| `circuit` | Circuit breaker state change | `base_url`, `old_state`, `new_state`, `failures` |
+   586→| `key_rotation` | API key rotated on 429 | `base_url`, `tier`, `reason` |
+   587→| `stream_error` | Streaming transport failure | `session_key`, `model`, `error`, `failure_count`, `max_failures` |
+   588→
+   589→**Querying traces:**
+   590→
+   591→```bash
+   592→# All classification decisions for a session
+   593→cat traces/router-trace-20260513.jsonl | jq 'select(.event=="classify")' | less
+   594→
+   595→# Sessions that escalated from simple to complex
+   596→cat traces/router-trace-*.jsonl | jq 'select(.event=="deviation" and .direction=="escalation")'
+   597→
+   598→# Average classifier latency (ms)
+   599→cat traces/router-trace-*.jsonl | jq 'select(.event=="classify") .latency_ms' | awk '{sum+=$1; count++} END{print sum/count}'
+   600→
+   601→# Circuit breaker trips
+   602→cat traces/router-trace-*.jsonl | jq 'select(.event=="circuit" and .new_state=="open")'
+   603→```
+   604→
+   605→---
+   606→
+   607→## License
+   608→
+   609→MIT
+   610→
+   611→## Author
+   612→
+   613→James Huang + Jarvis (Hermes Agent)
+   614→
