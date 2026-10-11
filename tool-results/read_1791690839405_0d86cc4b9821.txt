@@ -1,0 +1,704 @@
+     1→     1→"""Immutable cost ledger for the Hermes Router-Proxy (Stage 4 billing plane).
+     2→     2→
+     3→     3→Clean-room implementation (conflict rule R4): written from the agreed
+     4→     4→specification only — no code, schema dumps, or templates were taken from any
+     5→     5→AGPL-licensed repository. The polyrouter billing chapter was used as a
+     6→     6→requirements source at spec level; everything here is first-party.
+     7→     7→
+     8→     8→Purpose
+     9→     9→-------
+    10→    10→Every successful upstream completion becomes ONE append-only, hash-chained
+    11→    11→cost record in a SQLite (WAL) database:
+    12→    12→
+    13→    13→    row_hash = HMAC-SHA256(secret, canonical_json(record))    # secret optional
+    14→    14→             = SHA-256(canonical_json(record))                # no secret set
+    15→    15→
+    16→    16→where ``record`` embeds ``seq``, ``prev_hash`` and the full billing fact
+    17→    17→(model, provider, key attribution, virtual-key attribution, token counts,
+    18→    18→integer micro-USD costs, and the exact price snapshot used). Appends are
+    19→    19→serialized; nothing ever UPDATEs or DELETEs a ledger row, so:
+    20→    20→
+    21→    21→  * editing any field breaks that row's recomputed hash,
+    22→    22→  * deleting a middle row breaks the prev_hash linkage,
+    23→    23→  * truncating the tail is caught against the ``meta`` chain head,
+    24→    24→  * all three are detected by ``Ledger.verify()`` (and ``python -m ledger
+    25→    25→    verify`` offline).
+    26→    26→
+    27→    27→Money math is integer-only: prices are stored as integer nano-USD per
+    28→    28→million tokens (``price_*_nano``) and costs as integer micro-USD
+    29→    29→(``cost_*_micros``) — no floating-point drift accumulates in sums.
+    30→    30→
+    31→    31→Virtual keys
+    32→    32→------------
+    33→    33→Downstream subscribers authenticate with virtual keys (``vk-<32 hex>``).
+    34→    34→Only the SHA-256 of the token is stored. Each request presented with a
+    35→    35→virtual key is attributed to it in the ledger and can be blocked BEFORE
+    36→    36→routing when its budget is exhausted (mode ``tokens`` or ``cost_micros``
+    37→    37→over a ``day`` / ``month`` / ``total`` window). The window sums come from
+    38→    38→the ledger itself, so attribution, budgets and billing all read the same
+    39→    39→immutable facts.
+    40→    40→
+    41→    41→Configuration (router_config.yaml)::
+    42→    42→
+    43→    43→    ledger:
+    44→    44→      enabled: true                    # default true
+    45→    45→      db_path: ".router/ledger.sqlite3"  # env LEDGER_DB overrides
+    46→    46→      hmac_key_env: ""                 # env name or ks: alias; empty = SHA-256
+    47→    47→    pricing:
+    48→    48→      default: {input_per_mtok: 0.5, output_per_mtok: 1.5}
+    49→    49→      entries:
+    50→    50→        "glm-4.7": {input_per_mtok: 0.6, output_per_mtok: 2.2}
+    51→    51→        "free-model": {input_per_mtok: 0.0, output_per_mtok: 0.0, free: true}
+    52→    52→
+    53→    53→License: MIT
+    54→    54→"""
+    55→    55→
+    56→    56→from __future__ import annotations
+    57→    57→
+    58→    58→import hashlib
+    59→    59→import hmac
+    60→    60→import json
+    61→    61→import os
+    62→    62→import secrets
+    63→    63→import sqlite3
+    64→    64→import threading
+    65→    65→from dataclasses import dataclass
+    66→    66→from datetime import datetime, timezone
+    67→    67→from pathlib import Path
+    68→    68→from typing import Any
+    69→    69→
+    70→    70→__all__ = [
+    71→    71→    "LedgerError", "PriceError", "GENESIS_HASH", "PriceCatalog",
+    72→    72→    "PriceEntry", "Ledger", "VirtualKeyStore", "build_price_catalog",
+    73→    73→    "build_ledger", "evaluate_budget", "compute_cost", "now_iso",
+    74→    74→    "RECORD_FIELDS", "BUDGET_MODES", "BUDGET_PERIODS",
+    75→    75→]
+    76→    76→
+    77→    77→# ── Constants ───────────────────────────────────────────────────────────────
+    78→    78→
+    79→    79→GENESIS_HASH = "0" * 64
+    80→    80→SCHEMA_VERSION = "4"
+    81→    81→DB_ENV = "LEDGER_DB"
+    82→    82→DEFAULT_DB = ".router/ledger.sqlite3"
+    83→    83→
+    84→    84→BUDGET_MODES = ("none", "tokens", "cost_micros")
+    85→    85→BUDGET_PERIODS = ("day", "month", "total")
+    86→    86→
+    87→    87→# Single source of truth for the hashed record shape. Order matters for the
+    88→    88→# SQLite schema; the hash canonicalizes with sort_keys, so only membership
+    89→    89→# and types matter there. ``row_hash`` itself is excluded by design.
+    90→    90→RECORD_FIELDS: dict[str, type | tuple[type, type]] = {
+    91→    91→    "seq": int,
+    92→    92→    "ts": str,
+    93→    93→    "record_type": str,          # "usage" | "usage_missing"
+    94→    94→    "status": str,               # "ok" | "no_usage" | "interrupted"
+    95→    95→    "session_key": (str, type(None)),
+    96→    96→    "tier": (str, type(None)),
+    97→    97→    "model": str,
+    98→    98→    "provider": (str, type(None)),
+    99→    99→    "key_id": (str, type(None)),
+   100→   100→    "virtual_key_id": (str, type(None)),
+   101→   101→    "fallback_level": int,
+   102→   102→    "stream": int,               # 0 | 1 (kept int for hash determinism)
+   103→   103→    "prompt_tokens": int,
+   104→   104→    "completion_tokens": int,
+   105→   105→    "total_tokens": int,
+   106→   106→    "cost_input_micros": int,
+   107→   107→    "cost_output_micros": int,
+   108→   108→    "cost_total_micros": int,
+   109→   109→    "price_input_nano": int,
+   110→   110→    "price_output_nano": int,
+   111→   111→    "price_source": str,         # "model" | "default" | "free" | "unset"
+   112→   112→    "price_snapshot_id": str,
+   113→   113→    "prev_hash": str,
+   114→   114→}
+   115→   115→
+   116→   116→
+   117→   117→class LedgerError(RuntimeError):
+   118→   118→    """Raised on ledger open/append/verify failures (fail closed)."""
+   119→   119→
+   120→   120→
+   121→   121→class PriceError(RuntimeError):
+   122→   122→    """Raised on invalid pricing configuration (fail closed)."""
+   123→   123→
+   124→   124→
+   125→   125→def now_iso() -> str:
+   126→   126→    """UTC timestamp in the same format as trace.py (ms precision, Z suffix)."""
+   127→   127→    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+   128→   128→
+   129→   129→
+   130→   130→def compute_cost(tokens: int, price_nano: int) -> int:
+   131→   131→    """Micro-USD for ``tokens`` at ``price_nano`` nano-USD per million tokens.
+   132→   132→
+   133→   133→    Exact integer math: micros = tokens * nano / 1e9, rounded half-up.
+   134→   134→    (1 USD = 1e6 micros; 1 USD/Mtok = 1e9 nano/Mtok; tokens * nano / 1e6
+   135→   135→    tokens/Mtok / 1e9 nano/USD → USD → *1e6 micros → /1e9.)
+   136→   136→    """
+   137→   137→    return (tokens * price_nano + 500_000_000) // 1_000_000_000
+   138→   138→
+   139→   139→
+   140→   140→def _canonical(fields: dict[str, Any]) -> bytes:
+   141→   141→    return json.dumps(
+   142→   142→        fields, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+   143→   143→    ).encode("utf-8")
+   144→   144→
+   145→   145→
+   146→   146→def _row_hash(fields: dict[str, Any], hmac_key: bytes | None) -> str:
+   147→   147→    material = _canonical(fields)
+   148→   148→    if hmac_key:
+   149→   149→        return hmac.new(hmac_key, material, hashlib.sha256).hexdigest()
+   150→   150→    return hashlib.sha256(material).hexdigest()
+   151→   151→
+   152→   152→
+   153→   153→# ── Price catalog ───────────────────────────────────────────────────────────
+   154→   154→
+   155→   155→@dataclass(frozen=True)
+   156→   156→class PriceEntry:
+   157→   157→    """Resolved price for one model (integer nano-USD per million tokens)."""
+   158→   158→
+   159→   159→    input_nano: int
+   160→   160→    output_nano: int
+   161→   161→    free: bool
+   162→   162→    source: str  # "model" | "default" | "unset"
+   163→   163→
+   164→   164→
+   165→   165→def _nano_from_cfg(raw: Any, label: str) -> int:
+   166→   166→    """Convert a per-Mtok USD price (int/float/str) to integer nano-USD."""
+   167→   167→    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+   168→   168→        raise PriceError(f"pricing.{label} must be a number, got {raw!r}")
+   169→   169→    try:
+   170→   170→        usd = float(raw)
+   171→   171→    except ValueError as exc:
+   172→   172→        raise PriceError(f"pricing.{label} not a number: {raw!r}") from exc
+   173→   173→    if usd < 0:
+   174→   174→        raise PriceError(f"pricing.{label} must be >= 0, got {usd}")
+   175→   175→    nano = round(usd * 1_000_000_000)
+   176→   176→    if nano <= 0 and usd > 0:
+   177→   177→        nano = 1  # smallest representable unit (never silently free)
+   178→   178→    return nano
+   179→   179→
+   180→   180→
+   181→   181→def _entry_from_cfg(raw: Any, label: str, source: str) -> PriceEntry:
+   182→   182→    if raw is None:
+   183→   183→        return PriceEntry(0, 0, False, "unset" if source == "default" else source)
+   184→   184→    if not isinstance(raw, dict):
+   185→   185→        raise PriceError(f"pricing.{label} must be a mapping, got {type(raw).__name__}")
+   186→   186→    free = bool(raw.get("free", False))
+   187→   187→    return PriceEntry(
+   188→   188→        input_nano=_nano_from_cfg(raw.get("input_per_mtok", 0), f"{label}.input_per_mtok"),
+   189→   189→        output_nano=_nano_from_cfg(raw.get("output_per_mtok", 0), f"{label}.output_per_mtok"),
+   190→   190→        free=free,
+   191→   191→        source=source,
+   192→   192→    )
+   193→   193→
+   194→   194→
+   195→   195→class PriceCatalog:
+   196→   196→    """Immutable price lookup with a content-hashed snapshot id.
+   197→   197→
+   198→   198→    The snapshot id pins WHICH price table produced a ledger record's costs.
+   199→   199→    Repricing later changes the id for new records only — history keeps the
+   200→   200→    recorded integer prices, so old rows never reinterpret.
+   201→   201→    """
+   202→   202→
+   203→   203→    def __init__(self, entries: dict[str, PriceEntry], default: PriceEntry):
+   204→   204→        self._entries = dict(entries)
+   205→   205→        self._default = default
+   206→   206→        payload = {
+   207→   207→            "default": {"in": default.input_nano, "out": default.output_nano,
+   208→   208→                        "free": default.free},
+   209→   209→            "entries": {
+   210→   210→                m: {"in": e.input_nano, "out": e.output_nano, "free": e.free}
+   211→   211→                for m, e in sorted(entries.items())
+   212→   212→            },
+   213→   213→        }
+   214→   214→        self.snapshot_id = hashlib.sha256(
+   215→   215→            _canonical(payload)).hexdigest()[:16]
+   216→   216→
+   217→   217→    def lookup(self, model: str) -> PriceEntry:
+   218→   218→        entry = self._entries.get(model)
+   219→   219→        if entry is not None:
+   220→   220→            return entry
+   221→   221→        if self._default.source == "unset":
+   222→   222→            return PriceEntry(0, 0, False, "unset")
+   223→   223→        return PriceEntry(self._default.input_nano, self._default.output_nano,
+   224→   224→                          self._default.free, "default")
+   225→   225→
+   226→   226→    def describe(self) -> dict[str, Any]:
+   227→   227→        return {
+   228→   228→            "snapshot_id": self.snapshot_id,
+   229→   229→            "default": {"input_nano": self._default.input_nano,
+   230→   230→                        "output_nano": self._default.output_nano,
+   231→   231→                        "free": self._default.free, "source": self._default.source},
+   232→   232→            "models": {m: {"input_nano": e.input_nano, "output_nano": e.output_nano,
+   233→   233→                           "free": e.free, "source": e.source}
+   234→   234→                       for m, e in sorted(self._entries.items())},
+   235→   235→        }
+   236→   236→
+   237→   237→
+   238→   238→def build_price_catalog(cfg: dict) -> PriceCatalog:
+   239→   239→    """Build from ``cfg["pricing"]``. Missing section → unset (costs 0, marked)."""
+   240→   240→    raw = cfg.get("pricing") or {}
+   241→   241→    if not isinstance(raw, dict):
+   242→   242→        raise PriceError("pricing section must be a mapping")
+   243→   243→    entries_raw = raw.get("entries") or {}
+   244→   244→    if not isinstance(entries_raw, dict):
+   245→   245→        raise PriceError("pricing.entries must be a mapping")
+   246→   246→    entries = {str(m): _entry_from_cfg(e, f"entries.{m}", "model")
+   247→   247→               for m, e in entries_raw.items()}
+   248→   248→    default = _entry_from_cfg(raw.get("default"), "default", "default")
+   249→   249→    return PriceCatalog(entries, default)
+   250→   250→
+   251→   251→
+   252→   252→# ── Ledger (SQLite, WAL, hash-chained) ──────────────────────────────────────
+   253→   253→
+   254→   254→_SCHEMA = """
+   255→   255→CREATE TABLE IF NOT EXISTS ledger (
+   256→   256→    seq INTEGER PRIMARY KEY,
+   257→   257→    ts TEXT NOT NULL,
+   258→   258→    record_type TEXT NOT NULL,
+   259→   259→    status TEXT NOT NULL,
+   260→   260→    session_key TEXT,
+   261→   261→    tier TEXT,
+   262→   262→    model TEXT NOT NULL,
+   263→   263→    provider TEXT,
+   264→   264→    key_id TEXT,
+   265→   265→    virtual_key_id TEXT,
+   266→   266→    fallback_level INTEGER NOT NULL DEFAULT 0,
+   267→   267→    stream INTEGER NOT NULL DEFAULT 0,
+   268→   268→    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+   269→   269→    completion_tokens INTEGER NOT NULL DEFAULT 0,
+   270→   270→    total_tokens INTEGER NOT NULL DEFAULT 0,
+   271→   271→    cost_input_micros INTEGER NOT NULL DEFAULT 0,
+   272→   272→    cost_output_micros INTEGER NOT NULL DEFAULT 0,
+   273→   273→    cost_total_micros INTEGER NOT NULL DEFAULT 0,
+   274→   274→    price_input_nano INTEGER NOT NULL DEFAULT 0,
+   275→   275→    price_output_nano INTEGER NOT NULL DEFAULT 0,
+   276→   276→    price_source TEXT NOT NULL,
+   277→   277→    price_snapshot_id TEXT NOT NULL,
+   278→   278→    prev_hash TEXT NOT NULL,
+   279→   279→    row_hash TEXT NOT NULL UNIQUE
+   280→   280→);
+   281→   281→CREATE INDEX IF NOT EXISTS idx_ledger_vk_ts ON ledger(virtual_key_id, ts);
+   282→   282→CREATE INDEX IF NOT EXISTS idx_ledger_ts ON ledger(ts);
+   283→   283→CREATE TABLE IF NOT EXISTS virtual_keys (
+   284→   284→    id TEXT PRIMARY KEY,
+   285→   285→    name TEXT NOT NULL UNIQUE,
+   286→   286→    key_hash TEXT NOT NULL UNIQUE,
+   287→   287→    created_at TEXT NOT NULL,
+   288→   288→    enabled INTEGER NOT NULL DEFAULT 1,
+   289→   289→    budget_mode TEXT NOT NULL DEFAULT 'none',
+   290→   290→    budget_limit INTEGER NOT NULL DEFAULT 0,
+   291→   291→    budget_period TEXT NOT NULL DEFAULT 'total'
+   292→   292→);
+   293→   293→CREATE TABLE IF NOT EXISTS meta (
+   294→   294→    k TEXT PRIMARY KEY,
+   295→   295→    v TEXT NOT NULL
+   296→   296→);
+   297→   297→"""
+   298→   298→
+   299→   299→
+   300→   300→class Ledger:
+   301→   301→    """Append-only hash-chained cost ledger (single writer, WAL readers)."""
+   302→   302→
+   303→   303→    def __init__(self, db_path: Path | str, hmac_key: bytes | None = None):
+   304→   304→        self.path = Path(db_path)
+   305→   305→        self.path.parent.mkdir(parents=True, exist_ok=True)
+   306→   306→        self._hmac_key = hmac_key
+   307→   307→        self._lock = threading.Lock()
+   308→   308→        try:
+   309→   309→            self._conn = sqlite3.connect(
+   310→   310→                str(self.path), check_same_thread=False)
+   311→   311→            self._conn.row_factory = sqlite3.Row
+   312→   312→            self._conn.executescript(_SCHEMA)
+   313→   313→            self._conn.execute("PRAGMA journal_mode=WAL")
+   314→   314→            self._conn.execute("PRAGMA synchronous=FULL")
+   315→   315→            self._conn.commit()
+   316→   316→        except sqlite3.Error as exc:
+   317→   317→            raise LedgerError(f"cannot open ledger db {self.path}: {exc}") from exc
+   318→   318→        with self._lock:
+   319→   319→            meta = dict(self._conn.execute("SELECT k, v FROM meta").fetchall())
+   320→   320→            if "schema_version" not in meta:
+   321→   321→                self._conn.execute(
+   322→   322→                    "INSERT INTO meta(k, v) VALUES('schema_version', ?)",
+   323→   323→                    (SCHEMA_VERSION,))
+   324→   324→                self._conn.execute(
+   325→   325→                    "INSERT INTO meta(k, v) VALUES('chain_head_seq', '0')")
+   326→   326→                self._conn.execute(
+   327→   327→                    "INSERT INTO meta(k, v) VALUES('chain_head_hash', ?)",
+   328→   328→                    (GENESIS_HASH,))
+   329→   329→                self._conn.commit()
+   330→   330→            elif meta.get("schema_version") != SCHEMA_VERSION:
+   331→   331→                raise LedgerError(
+   332→   332→                    f"ledger schema version mismatch: db={meta['schema_version']} "
+   333→   333→                    f"code={SCHEMA_VERSION}")
+   334→   334→
+   335→   335→    # ── append ──────────────────────────────────────────────────────────
+   336→   336→    def append(self, record: dict[str, Any]) -> int:
+   337→   337→        """Append one record; assigns seq/ts/prev_hash/row_hash. Returns seq."""
+   338→   338→        unknown = set(record) - set(RECORD_FIELDS)
+   339→   339→        if unknown:
+   340→   340→            raise LedgerError(f"unknown ledger fields: {sorted(unknown)}")
+   341→   341→        fields = {k: record.get(k) for k in RECORD_FIELDS}
+   342→   342→        fields["ts"] = fields.get("ts") or now_iso()  # server may supply its own
+   343→   343→        with self._lock:
+   344→   344→            try:
+   345→   345→                head = self._conn.execute(
+   346→   346→                    "SELECT v FROM meta WHERE k='chain_head_hash'").fetchone()
+   347→   347→                seq_row = self._conn.execute(
+   348→   348→                    "SELECT v FROM meta WHERE k='chain_head_seq'").fetchone()
+   349→   349→                prev_hash = head["v"] if head else GENESIS_HASH
+   350→   350→                seq = int(seq_row["v"]) + 1 if seq_row else 1
+   351→   351→                fields["seq"] = seq
+   352→   352→                fields["prev_hash"] = prev_hash
+   353→   353→                for name, want in RECORD_FIELDS.items():
+   354→   354→                    val = fields[name]
+   355→   355→                    allowed = want if isinstance(want, tuple) else (want,)
+   356→   356→                    if val is None:
+   357→   357→                        if type(None) in allowed:
+   358→   358→                            continue
+   359→   359→                        raise LedgerError(f"missing ledger field: {name}")
+   360→   360→                    if not isinstance(val, allowed):
+   361→   361→                        raise LedgerError(
+   362→   362→                            f"ledger field {name} must be "
+   363→   363→                            f"{'/'.join(a.__name__ for a in allowed)}, "
+   364→   364→                            f"got {type(val).__name__}")
+   365→   365→                row_hash = _row_hash(fields, self._hmac_key)
+   366→   366→                cols = ", ".join(RECORD_FIELDS)
+   367→   367→                marks = ", ".join("?" for _ in RECORD_FIELDS)
+   368→   368→                # B608 safe: cols/marks derive from the RECORD_FIELDS constant,
+   369→   369→                # never from user input; values are fully parameterized.
+   370→   370→                self._conn.execute(
+   371→   371→                    f"INSERT INTO ledger({cols}, row_hash) VALUES({marks}, ?)",  # nosec B608
+   372→   372→                    [fields[k] for k in RECORD_FIELDS] + [row_hash])
+   373→   373→                self._conn.execute(
+   374→   374→                    "UPDATE meta SET v=? WHERE k='chain_head_seq'", (str(seq),))
+   375→   375→                self._conn.execute(
+   376→   376→                    "UPDATE meta SET v=? WHERE k='chain_head_hash'", (row_hash,))
+   377→   377→                self._conn.commit()
+   378→   378→            except sqlite3.Error as exc:
+   379→   379→                self._conn.rollback()
+   380→   380→                raise LedgerError(f"ledger append failed: {exc}") from exc
+   381→   381→        return seq
+   382→   382→
+   383→   383→    # ── verification ────────────────────────────────────────────────────
+   384→   384→    def verify(self) -> dict[str, Any]:
+   385→   385→        """Recompute the full chain. Returns {ok, records, first_bad_seq, reason}."""
+   386→   386→        with self._lock:
+   387→   387→            rows = self._conn.execute(
+   388→   388→                "SELECT * FROM ledger ORDER BY seq ASC").fetchall()
+   389→   389→            meta = dict(self._conn.execute("SELECT k, v FROM meta").fetchall())
+   390→   390→        prev = GENESIS_HASH
+   391→   391→        for row in rows:
+   392→   392→            fields = {k: row[k] for k in RECORD_FIELDS}
+   393→   393→            if row["prev_hash"] != prev:
+   394→   394→                return {"ok": False, "records": row["seq"] - 1,
+   395→   395→                        "first_bad_seq": row["seq"],
+   396→   396→                        "reason": "prev_hash linkage break"}
+   397→   397→            if _row_hash(fields, self._hmac_key) != row["row_hash"]:
+   398→   398→                return {"ok": False, "records": row["seq"] - 1,
+   399→   399→                        "first_bad_seq": row["seq"],
+   400→   400→                        "reason": "row hash mismatch (field tampering)"}
+   401→   401→            prev = row["row_hash"]
+   402→   402→        head_seq = int(meta.get("chain_head_seq", "0"))
+   403→   403→        head_hash = meta.get("chain_head_hash", GENESIS_HASH)
+   404→   404→        last_seq = rows[-1]["seq"] if rows else 0
+   405→   405→        last_hash = rows[-1]["row_hash"] if rows else GENESIS_HASH
+   406→   406→        if (head_seq, head_hash) != (last_seq, last_hash):
+   407→   407→            return {"ok": False, "records": len(rows),
+   408→   408→                    "first_bad_seq": last_seq + 1,
+   409→   409→                    "reason": "chain head mismatch (tail truncation)"}
+   410→   410→        return {"ok": True, "records": len(rows), "first_bad_seq": None,
+   411→   411→                "reason": None}
+   412→   412→
+   413→   413→    # ── queries ─────────────────────────────────────────────────────────
+   414→   414→    def records(self, limit: int = 50, offset: int = 0,
+   415→   415→                virtual_key_id: str | None = None) -> list[dict[str, Any]]:
+   416→   416→        q = "SELECT * FROM ledger"
+   417→   417→        args: list[Any] = []
+   418→   418→        if virtual_key_id is not None:
+   419→   419→            q += " WHERE virtual_key_id = ?"
+   420→   420→            args.append(virtual_key_id)
+   421→   421→        q += " ORDER BY seq DESC LIMIT ? OFFSET ?"
+   422→   422→        args += [max(0, min(limit, 500)), max(0, offset)]
+   423→   423→        with self._lock:
+   424→   424→            return [dict(r) for r in self._conn.execute(q, args).fetchall()]
+   425→   425→
+   426→   426→    def summary(self, group_by: str, since: str = "", until: str = "",
+   427→   427→                virtual_key_id: str | None = None) -> list[dict[str, Any]]:
+   428→   428→        """Aggregate spend. group_by: model | key | session | day."""
+   429→   429→        dims = {
+   430→   430→            "model": "model",
+   431→   431→            "key": "COALESCE(key_id, 'none')",
+   432→   432→            "session": "COALESCE(session_key, 'none')",
+   433→   433→            "day": "substr(ts, 1, 10)",
+   434→   434→        }
+   435→   435→        if group_by not in dims:
+   436→   436→            raise LedgerError(f"group_by must be one of {sorted(dims)}")
+   437→   437→        dim = dims[group_by]  # B608 safe: dim is from the closed set above
+   438→   438→        where, args = [], []
+   439→   439→        if since:
+   440→   440→            where.append("ts >= ?")
+   441→   441→            args.append(since)
+   442→   442→        if until:
+   443→   443→            where.append("ts <= ?")
+   444→   444→            args.append(until)
+   445→   445→        if virtual_key_id is not None:
+   446→   446→            where.append("virtual_key_id = ?")
+   447→   447→            args.append(virtual_key_id)
+   448→   448→        clause = ("WHERE " + " AND ".join(where)) if where else ""
+   449→   449→        # B608 safe: dim comes from the fixed `dims` mapping; all values are
+   450→   450→        # parameterized below.
+   451→   451→        q = (f"SELECT {dim} AS dim, COUNT(*) AS requests, "  # nosec B608
+   452→   452→             "SUM(prompt_tokens) AS prompt_tokens, "
+   453→   453→             "SUM(completion_tokens) AS completion_tokens, "
+   454→   454→             "SUM(total_tokens) AS total_tokens, "
+   455→   455→             "SUM(cost_input_micros) AS cost_input_micros, "
+   456→   456→             "SUM(cost_output_micros) AS cost_output_micros, "
+   457→   457→             "SUM(cost_total_micros) AS cost_total_micros "
+   458→   458→             f"FROM ledger {clause} GROUP BY dim ORDER BY dim")
+   459→   459→        with self._lock:
+   460→   460→            return [dict(r) for r in self._conn.execute(q, args).fetchall()]
+   461→   461→
+   462→   462→    def count(self) -> int:
+   463→   463→        with self._lock:
+   464→   464→            return int(self._conn.execute(
+   465→   465→                "SELECT COUNT(*) AS n FROM ledger").fetchone()["n"])
+   466→   466→
+   467→   467→    def spent_for_key(self, virtual_key_id: str, period: str) -> dict[str, int]:
+   468→   468→        """Spend for one virtual key inside its budget window."""
+   469→   469→        start = period_start(period)
+   470→   470→        where = "virtual_key_id = ?"
+   471→   471→        args: list[Any] = [virtual_key_id]
+   472→   472→        if start:
+   473→   473→            where += " AND ts >= ?"
+   474→   474→            args.append(start)
+   475→   475→        with self._lock:
+   476→   476→            row = self._conn.execute(
+   477→   477→                # B608 safe: `where` is assembled from fixed literals only.
+   478→   478→                "SELECT COUNT(*) AS requests, "
+   479→   479→                "COALESCE(SUM(total_tokens), 0) AS total_tokens, "
+   480→   480→                "COALESCE(SUM(cost_total_micros), 0) AS cost_total_micros "
+   481→   481→                f"FROM ledger WHERE {where}", args).fetchone()  # nosec B608
+   482→   482→        return {"requests": row["requests"], "total_tokens": row["total_tokens"],
+   483→   483→                "cost_total_micros": row["cost_total_micros"]}
+   484→   484→
+   485→   485→    def close(self) -> None:
+   486→   486→        with self._lock:
+   487→   487→            try:
+   488→   488→                self._conn.commit()
+   489→   489→                self._conn.close()
+   490→   490→            except sqlite3.Error:  # pragma: no cover
+   491→   491→                pass
+   492→   492→
+   493→   493→
+   494→   494→def period_start(period: str, now: datetime | None = None) -> str:
+   495→   495→    """Inclusive lower bound (trace-format ISO) for a budget window.
+   496→   496→
+   497→   497→    ``day`` → today 00:00 UTC, ``month`` → 1st of month 00:00 UTC,
+   498→   498→    ``total`` → "" (no lower bound). Lexicographic comparison against the
+   499→   499→    stored ts format is exact because both share one format.
+   500→   500→    """
+   501→   501→    if period == "total":
+   502→   502→        return ""
+   503→   503→    if period not in BUDGET_PERIODS:
+   504→   504→        raise LedgerError(f"budget period must be one of {list(BUDGET_PERIODS)}")
+   505→   505→    now = now or datetime.now(timezone.utc)
+   506→   506→    if period == "day":
+   507→   507→        return now.strftime("%Y-%m-%d") + "T00:00:00.000Z"
+   508→   508→    return now.strftime("%Y-%m") + "-01T00:00:00.000Z"
+   509→   509→
+   510→   510→
+   511→   511→def evaluate_budget(ledger: Ledger, vk: dict[str, Any]) -> dict[str, Any]:
+   512→   512→    """Blocking-budget verdict for a virtual key (checked BEFORE routing)."""
+   513→   513→    mode = vk["budget_mode"]
+   514→   514→    info = {"blocked": False, "mode": mode, "limit": vk["budget_limit"],
+   515→   515→            "period": vk["budget_period"], "used": 0}
+   516→   516→    if mode == "none":
+   517→   517→        return info
+   518→   518→    spent = ledger.spent_for_key(vk["id"], vk["budget_period"])
+   519→   519→    used = spent["total_tokens"] if mode == "tokens" else spent["cost_total_micros"]
+   520→   520→    info["used"] = used
+   521→   521→    info["requests"] = spent["requests"]
+   522→   522→    # limit == 0 with a spending mode = zero allowance (block everything);
+   523→   523→    # mode "none" is the explicit unlimited setting.
+   524→   524→    info["blocked"] = used >= vk["budget_limit"]
+   525→   525→    return info
+   526→   526→
+   527→   527→
+   528→   528→# ── Virtual keys ────────────────────────────────────────────────────────────
+   529→   529→
+   530→   530→class VirtualKeyStore:
+   531→   531→    """Gateway-facing subscriber keys (sha256-at-rest, budgets inline)."""
+   532→   532→
+   533→   533→    def __init__(self, db_path: Path | str):
+   534→   534→        self.path = Path(db_path)
+   535→   535→        self._lock = threading.Lock()
+   536→   536→        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+   537→   537→        self._conn.row_factory = sqlite3.Row
+   538→   538→        self._conn.executescript(_SCHEMA)
+   539→   539→        self._conn.commit()
+   540→   540→
+   541→   541→    @staticmethod
+   542→   542→    def _hash_token(token: str) -> str:
+   543→   543→        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+   544→   544→
+   545→   545→    def create(self, name: str, budget_mode: str = "none",
+   546→   546→               budget_limit: int = 0, budget_period: str = "total") -> dict[str, Any]:
+   547→   547→        if not name or not isinstance(name, str):
+   548→   548→            raise LedgerError("virtual key name must be a non-empty string")
+   549→   549→        if budget_mode not in BUDGET_MODES:
+   550→   550→            raise LedgerError(f"budget_mode must be one of {list(BUDGET_MODES)}")
+   551→   551→        if budget_period not in BUDGET_PERIODS:
+   552→   552→            raise LedgerError(f"budget_period must be one of {list(BUDGET_PERIODS)}")
+   553→   553→        if not isinstance(budget_limit, int) or isinstance(budget_limit, bool) \
+   554→   554→                or budget_limit < 0:
+   555→   555→            raise LedgerError("budget_limit must be a non-negative integer")
+   556→   556→        token = "vk-" + secrets.token_hex(16)
+   557→   557→        vk_id = "vk-" + secrets.token_hex(4)
+   558→   558→        with self._lock:
+   559→   559→            try:
+   560→   560→                self._conn.execute(
+   561→   561→                    "INSERT INTO virtual_keys(id, name, key_hash, created_at, "
+   562→   562→                    "enabled, budget_mode, budget_limit, budget_period) "
+   563→   563→                    "VALUES(?, ?, ?, ?, 1, ?, ?, ?)",
+   564→   564→                    (vk_id, name, self._hash_token(token), now_iso(),
+   565→   565→                     budget_mode, budget_limit, budget_period))
+   566→   566→                self._conn.commit()
+   567→   567→            except sqlite3.IntegrityError as exc:
+   568→   568→                raise LedgerError(f"virtual key name conflict: {exc}") from exc
+   569→   569→        row = self.get(vk_id)
+   570→   570→        if row is None:  # pragma: no cover — row was just inserted
+   571→   571→            raise LedgerError("virtual key vanished after insert")
+   572→   572→        out = dict(row)
+   573→   573→        out["key"] = token  # plaintext shown exactly once
+   574→   574→        return out
+   575→   575→
+   576→   576→    def get(self, vk_id: str) -> dict[str, Any] | None:
+   577→   577→        with self._lock:
+   578→   578→            row = self._conn.execute(
+   579→   579→                "SELECT * FROM virtual_keys WHERE id = ?", (vk_id,)).fetchone()
+   580→   580→        return dict(row) if row else None
+   581→   581→
+   582→   582→    def list(self) -> list[dict[str, Any]]:
+   583→   583→        with self._lock:
+   584→   584→            rows = self._conn.execute(
+   585→   585→                "SELECT * FROM virtual_keys ORDER BY created_at").fetchall()
+   586→   586→        return [dict(r) for r in rows]
+   587→   587→
+   588→   588→    def authenticate(self, token: str) -> dict[str, Any] | None:
+   589→   589→        """Return the active virtual key row for a bearer token, else None."""
+   590→   590→        if not token:
+   591→   591→            return None
+   592→   592→        with self._lock:
+   593→   593→            row = self._conn.execute(
+   594→   594→                "SELECT * FROM virtual_keys WHERE key_hash = ?",
+   595→   595→                (self._hash_token(token),)).fetchone()
+   596→   596→        if row is None or not row["enabled"]:
+   597→   597→            return None
+   598→   598→        return dict(row)
+   599→   599→
+   600→   600→    def set_enabled(self, vk_id: str, enabled: bool) -> bool:
+   601→   601→        with self._lock:
+   602→   602→            cur = self._conn.execute(
+   603→   603→                "UPDATE virtual_keys SET enabled = ? WHERE id = ?",
+   604→   604→                (1 if enabled else 0, vk_id))
+   605→   605→            self._conn.commit()
+   606→   606→        return cur.rowcount > 0
+   607→   607→
+   608→   608→    def update_budget(self, vk_id: str, budget_mode: str,
+   609→   609→                      budget_limit: int, budget_period: str) -> bool:
+   610→   610→        if budget_mode not in BUDGET_MODES:
+   611→   611→            raise LedgerError(f"budget_mode must be one of {list(BUDGET_MODES)}")
+   612→   612→        if budget_period not in BUDGET_PERIODS:
+   613→   613→            raise LedgerError(f"budget_period must be one of {list(BUDGET_PERIODS)}")
+   614→   614→        if not isinstance(budget_limit, int) or isinstance(budget_limit, bool) \
+   615→   615→                or budget_limit < 0:
+   616→   616→            raise LedgerError("budget_limit must be a non-negative integer")
+   617→   617→        with self._lock:
+   618→   618→            cur = self._conn.execute(
+   619→   619→                "UPDATE virtual_keys SET budget_mode = ?, budget_limit = ?, "
+   620→   620→                "budget_period = ? WHERE id = ?",
+   621→   621→                (budget_mode, budget_limit, budget_period, vk_id))
+   622→   622→            self._conn.commit()
+   623→   623→        return cur.rowcount > 0
+   624→   624→
+   625→   625→    def delete(self, vk_id: str) -> bool:
+   626→   626→        """Remove the key (ledger rows keep their historical attribution)."""
+   627→   627→        with self._lock:
+   628→   628→            cur = self._conn.execute(
+   629→   629→                "DELETE FROM virtual_keys WHERE id = ?", (vk_id,))
+   630→   630→            self._conn.commit()
+   631→   631→        return cur.rowcount > 0
+   632→   632→
+   633→   633→    def close(self) -> None:
+   634→   634→        with self._lock:
+   635→   635→            try:
+   636→   636→                self._conn.commit()
+   637→   637→                self._conn.close()
+   638→   638→            except sqlite3.Error:  # pragma: no cover
+   639→   639→                pass
+   640→   640→
+   641→   641→
+   642→   642→# ── Bootstrap ───────────────────────────────────────────────────────────────
+   643→   643→
+   644→   644→def build_ledger(cfg: dict) -> tuple[Ledger | None, VirtualKeyStore | None,
+   645→   645→                                     PriceCatalog]:
+   646→   646→    """Build the billing plane from config. Returns (ledger, vkeys, pricing).
+   647→   647→
+   648→   648→    ``ledger.enabled`` defaults to true. ``db_path`` honors the LEDGER_DB env
+   649→   649→    override. The HMAC secret resolves through the Stage 1 key resolver
+   650→   650→    (env name or ``ks:`` alias); empty/unresolvable means SHA-256 chaining.
+   651→   651→    """
+   652→   652→    from keystore import KeystoreError, resolve_key  # local: circular-free import
+   653→   653→
+   654→   654→    section = cfg.get("ledger") or {}
+   655→   655→    if not isinstance(section, dict):
+   656→   656→        raise LedgerError("ledger config section must be a mapping")
+   657→   657→    if not bool(section.get("enabled", True)):
+   658→   658→        return None, None, build_price_catalog(cfg)
+   659→   659→    db_path = os.environ.get(DB_ENV, "").strip() or \
+   660→   660→        str(section.get("db_path", DEFAULT_DB))
+   661→   661→    hmac_key: bytes | None = None
+   662→   662→    ref = str(section.get("hmac_key_env", "") or "").strip()
+   663→   663→    if ref:
+   664→   664→        try:
+   665→   665→            secret = resolve_key(ref)
+   666→   666→        except KeystoreError as exc:
+   667→   667→            raise LedgerError(f"ledger hmac key unresolvable: {exc}") from exc
+   668→   668→        if secret:
+   669→   669→            hmac_key = secret.encode("utf-8")
+   670→   670→    ledger = Ledger(db_path, hmac_key=hmac_key)
+   671→   671→    vkeys = VirtualKeyStore(db_path)
+   672→   672→    return ledger, vkeys, build_price_catalog(cfg)
+   673→   673→
+   674→   674→
+   675→   675→# ── CLI ─────────────────────────────────────────────────────────────────────
+   676→   676→
+   677→   677→def _main(argv: list[str]) -> int:
+   678→   678→    """``python -m ledger verify [--db PATH]`` — offline chain audit."""
+   679→   679→    args = list(argv[1:])
+   680→   680→    db_path = os.environ.get(DB_ENV, DEFAULT_DB)
+   681→   681→    if args and args[0] == "verify":
+   682→   682→        args = args[1:]
+   683→   683→    if args and args[0] == "--db":
+   684→   684→        if len(args) < 2:
+   685→   685→            print("error: --db requires a path", flush=True)
+   686→   686→            return 2
+   687→   687→        db_path = args[1]
+   688→   688→        args = args[2:]
+   689→   689→    if args:
+   690→   690→        print(__doc__ or "", flush=True)
+   691→   691→        return 2
+   692→   692→    if not Path(db_path).exists():
+   693→   693→        print(f"no ledger database at {db_path}", flush=True)
+   694→   694→        return 1
+   695→   695→    report = Ledger(db_path).verify()
+   696→   696→    print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
+   697→   697→    return 0 if report["ok"] else 1
+   698→   698→
+   699→   699→
+   700→   700→if __name__ == "__main__":
+   701→   701→    import sys
+   702→   702→
+   703→   703→    raise SystemExit(_main(sys.argv))
+   704→   704→
