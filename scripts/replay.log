@@ -1,0 +1,196 @@
+  SKIP Write #1 (failed originally): /home/z/my-project/scripts/filter_hermes.py :: parent directory does not exist: /home/z/my-project/scripts
+  WRITE #3: /home/z/my-project/scripts/filter_hermes.py (5614 chars)
+  WRITE #16: /home/z/my-project/scripts/fetch_gh_meta.py (5869 chars)
+  WRITE #21: /home/z/my-project/scripts/scrape_gh_html.py (3560 chars)
+  WRITE #24: /home/z/my-project/scripts/rank_hermes.py (3148 chars)
+  EDIT #26: /home/z/my-project/scripts/rank_hermes.py
+  WRITE #29: /home/z/my-project/scripts/build_xlsx.py (8818 chars)
+  EDIT #31: /home/z/my-project/scripts/build_xlsx.py
+  WRITE #36: /home/z/my-project/worklog.md (1701 chars)
+  WRITE #63: /home/z/my-project/scripts/scorecard_chart.py (1793 chars)
+  WRITE #65: /home/z/my-project/scripts/research/report_data.js (53044 chars)
+  WRITE #66: /home/z/my-project/scripts/research/generate_report.js (15867 chars)
+  WRITE #68: /home/z/my-project/scripts/research/patch_footers.py (2260 chars)
+  BASH #71: cat >> /home/z/my-project/worklog.md <<'EOF'
+  WRITE #83: /home/z/my-project/scripts/freshness_recheck.py (7860 chars)
+  BASH #85: cat >> /home/z/my-project/worklog.md << 'EOF'
+  WRITE #109: /home/z/my-project/gateway/base/pyproject.toml (1798 chars)
+  EDIT #113: /home/z/my-project/gateway/base/pyproject.toml
+  EDIT #114: /home/z/my-project/gateway/base/pyproject.toml
+  SKIP Write #121 (failed originally): /home/z/my-project/gateway/base/tests/fixtures/router_config.fixture.yaml :: parent directory does not exist: /home/z/my-project/gateway/base/tests/fixtures
+  BASH #122: mkdir -p /home/z/my-project/gateway/base/tests/fixtures/golden /home/z/my-project/gateway/base/tools
+  WRITE #123: /home/z/my-project/gateway/base/tests/fixtures/router_config.fixture.yaml (1270 chars)
+  WRITE #124: /home/z/my-project/gateway/base/tools/capture_golden.py (14391 chars)
+  MULTIEDIT #127: /home/z/my-project/gateway/base/tools/capture_golden.py (2 edits, orig ok)
+  BASH #128: cd /home/z/my-project/gateway/base && rm -f tests/fixtures/golden/*.json && python3 tools/capture_go
+  WRITE #129: /home/z/my-project/gateway/base/tests/test_golden_fixtures.py (5151 chars)
+  WRITE #130: /home/z/my-project/gateway/base/.github/workflows/ci.yml (773 chars)
+  WRITE #131: /home/z/my-project/gateway/base/docs/STAGE0_SOURCE_AUDIT.md (9355 chars)
+  EDIT #133: /home/z/my-project/gateway/base/tests/test_golden_fixtures.py
+  EDIT #134: /home/z/my-project/gateway/base/tools/capture_golden.py
+  EDIT #136: /home/z/my-project/gateway/base/tests/test_golden_fixtures.py
+  BASH #138: cd /home/z/my-project/gateway/base && git add -A && git status --short && git commit -q -m "stage-0:
+  BASH #139: cp /home/z/my-project/gateway/base/docs/STAGE0_SOURCE_AUDIT.md /home/z/my-project/download/Stage0_So
+  BASH #144: cd /home/z/my-project/gateway/base && cat >> docs/STAGE0_SOURCE_AUDIT.md << 'EOF'
+  WRITE #145: /home/z/my-project/gateway/base/keystore.py (6439 chars)
+  MULTIEDIT #147 (failed orig): prefix stop at sub[1] (nomatch), 1 applied
+  MULTIEDIT #149 (failed orig): prefix stop at sub[0] (nomatch), 0 applied
+  EDIT #154: /home/z/my-project/gateway/base/server.py
+  EDIT #155: /home/z/my-project/gateway/base/server.py
+  EDIT #156: /home/z/my-project/gateway/base/server.py
+  EDIT #157: /home/z/my-project/gateway/base/server.py
+  EDIT #159: /home/z/my-project/gateway/base/server.py
+  EDIT #160: /home/z/my-project/gateway/base/server.py
+  EDIT #161: /home/z/my-project/gateway/base/server.py
+  EDIT #162: /home/z/my-project/gateway/base/server.py
+  EDIT #163: /home/z/my-project/gateway/base/server.py
+  EDIT #164: /home/z/my-project/gateway/base/server.py
+  EDIT #165: /home/z/my-project/gateway/base/server.py
+  EDIT #167: /home/z/my-project/gateway/base/server.py
+  EDIT #168: /home/z/my-project/gateway/base/server.py
+  BASH #172: cd /home/z/my-project/gateway/base && python3 - << 'EOF'
+  MULTIEDIT #174: /home/z/my-project/gateway/base/pyproject.toml (3 edits, orig ok)
+  MULTIEDIT #175: /home/z/my-project/gateway/base/pyproject.toml (2 edits, orig ok)
+  EDIT #177: /home/z/my-project/gateway/base/router_config.example.yaml
+  BASH #178: cd /home/z/my-project/gateway/base && git rm -q --cached router_config.yaml && echo "router_config.y
+  EDIT #179: /home/z/my-project/gateway/base/tests/fixtures/router_config.fixture.yaml
+  MULTIEDIT #181: /home/z/my-project/gateway/base/tools/capture_golden.py (2 edits, orig ok)
+  MULTIEDIT #183: /home/z/my-project/gateway/base/tools/capture_golden.py (1 edits, orig ok)
+  MULTIEDIT #185: /home/z/my-project/gateway/base/tools/capture_golden.py (3 edits, orig ok)
+  EDIT #186: /home/z/my-project/gateway/base/tools/capture_golden.py
+  MULTIEDIT #187: /home/z/my-project/gateway/base/tests/test_golden_fixtures.py (3 edits, orig ok)
+  WRITE #188: /home/z/my-project/gateway/base/tests/test_security.py (13672 chars)
+  MULTIEDIT #189: /home/z/my-project/gateway/base/tests/test_security.py (2 edits, orig ok)
+  MULTIEDIT #192: /home/z/my-project/gateway/base/tests/test_security.py (3 edits, orig ok)
+  EDIT #193: /home/z/my-project/gateway/base/tests/test_golden_fixtures.py
+  EDIT #194: /home/z/my-project/gateway/base/tests/test_golden_fixtures.py
+  BASH #196: cd /home/z/my-project/gateway/base && rm -f tests/fixtures/golden/*.json && python3 tools/capture_go
+  BASH #199: cd /home/z/my-project/gateway/base && python3 - << 'EOF'
+  SKIP Edit #202 (failed originally): /home/z/my-project/gateway/base/server.py :: No replacement was performed, old_str `        log.warning("Binding to %s — this
+  EDIT #204: /home/z/my-project/gateway/base/server.py
+  EDIT #214: /home/z/my-project/gateway/base/pyproject.toml
+  EDIT #215: /home/z/my-project/gateway/base/.github/workflows/ci.yml
+  BASH #217: cd /home/z/my-project/gateway/base && cp -r tests/fixtures/golden /tmp/golden_pre_upgrade && python3
+  BASH #219: cd /home/z/my-project/gateway/base && python3 - << 'EOF'
+  WRITE #220: /home/z/my-project/gateway/base/docs/STAGE1_HARDENING.md (7821 chars)
+  BASH #221: cd /home/z/my-project/gateway/base && git add -A && git status --short | head -25 && git commit -q -
+  BASH #225: cd /home/z/my-project/gateway/base && python3 - << 'EOF'
+  BASH #226: cd /home/z/my-project/gateway/base && python3 -m bandit -r server.py keystore.py trace.py 2>&1 | gre
+  BASH #231: cd /home/z/my-project/gateway/base && git config core.fileMode false && git status --short | head -5
+  WRITE #249: /home/z/my-project/gateway/base/providers.py (27043 chars)
+  EDIT #251: /home/z/my-project/gateway/base/trace.py
+  MULTIEDIT #253 (failed orig): prefix stop at sub[0] (nomatch), 0 applied
+  MULTIEDIT #255: /home/z/my-project/gateway/base/server.py (26 edits, orig ok)
+  EDIT #256: /home/z/my-project/gateway/base/server.py
+  MULTIEDIT #260 (failed orig): prefix stop at sub[0] (multimatch), 0 applied
+  MULTIEDIT #261: /home/z/my-project/gateway/base/router_config.example.yaml (2 edits, orig ok)
+  SKIP Edit #262 (failed originally): /home/z/my-project/gateway/base/router_config.example.yaml :: No replacement was performed, old_str `# ═══════════════════════════════════════
+  MULTIEDIT #264 (failed orig): prefix stop at sub[0] (nomatch), 0 applied
+  BASH #265: cd /home/z/my-project/gateway/base && python3 - <<'EOF'
+  BASH #266: cd /home/z/my-project/gateway/base && python3 - <<'EOF'
+  EDIT #267: /home/z/my-project/gateway/base/tests/fixtures/router_config.fixture.yaml
+  MULTIEDIT #268: /home/z/my-project/gateway/base/tools/capture_golden.py (8 edits, orig ok)
+  WRITE #269: /home/z/my-project/gateway/base/tests/test_providers.py (19236 chars)
+  EDIT #272: /home/z/my-project/gateway/base/providers.py
+  EDIT #273: /home/z/my-project/gateway/base/tests/test_providers.py
+  EDIT #282: /home/z/my-project/gateway/base/tests/test_security.py
+  MULTIEDIT #288 (failed orig): prefix stop at sub[1] (nomatch), 1 applied
+  MULTIEDIT #289 (failed orig): prefix stop at sub[0] (nomatch), 0 applied
+  EDIT #292: /home/z/my-project/gateway/base/tests/test_golden_fixtures.py
+  EDIT #298: /home/z/my-project/gateway/base/tests/test_providers.py
+  EDIT #299: /home/z/my-project/gateway/base/providers.py
+  BASH #303: cd /home/z/my-project/gateway/base && python3 - <<'EOF'
+  EDIT #306: /home/z/my-project/gateway/base/README.md
+  WRITE #307: /home/z/my-project/gateway/base/docs/STAGE2_PROVIDERS.md (9521 chars)
+  BASH #308: cp /home/z/my-project/gateway/base/docs/STAGE2_PROVIDERS.md /home/z/my-project/download/Stage2_Provi
+  EDIT #310: /home/z/my-project/worklog.md
+  BASH #311: cd /home/z/my-project/gateway/base && git status --short && echo "=== DIFF STAT vs HEAD ===" && git 
+  BASH #312: cd /home/z/my-project/gateway/base && git commit -m "stage-2: provider abstraction (internal Provide
+  WRITE #337: /home/z/my-project/gateway/base/keypool.py (22591 chars)
+  MULTIEDIT #338: /home/z/my-project/gateway/base/keypool.py (2 edits, orig ok)
+  SKIP Write #339 (failed originally): /home/z/my-project/gateway/base/catalog/free_tiers.yaml :: parent directory does not exist: /home/z/my-project/gateway/base/catalog
+  BASH #340: mkdir -p /home/z/my-project/gateway/base/catalog
+  WRITE #341: /home/z/my-project/gateway/base/catalog/free_tiers.yaml (5968 chars)
+  WRITE #342: /home/z/my-project/gateway/base/catalog.py (12435 chars)
+  MULTIEDIT #344: /home/z/my-project/gateway/base/trace.py (2 edits, orig ok)
+  EDIT #347: /home/z/my-project/gateway/base/server.py
+  EDIT #350: /home/z/my-project/gateway/base/server.py
+  MULTIEDIT #353: /home/z/my-project/gateway/base/server.py (3 edits, orig ok)
+  MULTIEDIT #355 (failed orig): prefix stop at sub[2] (nomatch), 2 applied
+  EDIT #357: /home/z/my-project/gateway/base/server.py
+  MULTIEDIT #360: /home/z/my-project/gateway/base/server.py (3 edits, orig ok)
+  EDIT #361: /home/z/my-project/gateway/base/server.py
+  EDIT #362: /home/z/my-project/gateway/base/server.py
+  EDIT #363: /home/z/my-project/gateway/base/server.py
+  MULTIEDIT #364: /home/z/my-project/gateway/base/server.py (1 edits, orig ok)
+  MULTIEDIT #365: /home/z/my-project/gateway/base/server.py (1 edits, orig ok)
+  EDIT #367: /home/z/my-project/gateway/base/server.py
+  MULTIEDIT #370: /home/z/my-project/gateway/base/server.py (2 edits, orig ok)
+  EDIT #371: /home/z/my-project/gateway/base/server.py
+  EDIT #372: /home/z/my-project/gateway/base/server.py
+  MULTIEDIT #374: /home/z/my-project/gateway/base/tools/capture_golden.py (4 edits, orig ok)
+  MULTIEDIT #375: /home/z/my-project/gateway/base/tools/capture_golden.py (3 edits, orig ok)
+  EDIT #376: /home/z/my-project/gateway/base/tests/fixtures/router_config.fixture.yaml
+  EDIT #377: /home/z/my-project/gateway/base/tests/test_security.py
+  WRITE #378: /home/z/my-project/gateway/base/tests/test_keypool.py (22766 chars)
+  MULTIEDIT #379: /home/z/my-project/gateway/base/tests/test_keypool.py (3 edits, orig ok)
+  WRITE #380: /home/z/my-project/gateway/base/tests/test_catalog.py (10461 chars)
+  EDIT #382: /home/z/my-project/gateway/base/keypool.py
+  EDIT #385: /home/z/my-project/gateway/base/keypool.py
+  MULTIEDIT #386: /home/z/my-project/gateway/base/tests/test_keypool.py (2 edits, orig ok)
+  BASH #390: cd /home/z/my-project/gateway/base && cp -r tests/fixtures/golden /tmp/golden_stage2_backup && pytho
+  WRITE #391: /home/z/my-project/scripts/debug_pool_capture.py (3978 chars)
+  EDIT #395: /home/z/my-project/scripts/debug_pool_capture.py
+  MULTIEDIT #397: /home/z/my-project/gateway/base/server.py (4 edits, orig ok)
+  EDIT #400: /home/z/my-project/gateway/base/tools/capture_golden.py
+  BASH #401: cd /home/z/my-project/gateway/base && python tools/capture_golden.py 2>&1 | sed -n '1p;17,19p' && ec
+  MULTIEDIT #407: /home/z/my-project/gateway/base/tests/test_golden_fixtures.py (2 edits, orig ok)
+  MULTIEDIT #418 (failed orig): prefix stop at sub[1] (nomatch), 1 applied
+  SKIP Edit #419 (failed originally): /home/z/my-project/gateway/base/keypool.py :: No replacement was performed, old_str `import logging
+import os
+import re
+import
+  MULTIEDIT #420: /home/z/my-project/gateway/base/server.py (2 edits, orig ok)
+  EDIT #421: /home/z/my-project/gateway/base/tests/test_catalog.py
+  MULTIEDIT #428: /home/z/my-project/gateway/base/.github/workflows/ci.yml (1 edits, orig ok)
+  EDIT #431: /home/z/my-project/gateway/base/router_config.example.yaml
+  WRITE #433: /home/z/my-project/gateway/base/docs/STAGE3_POOLING.md (13815 chars)
+  BASH #434: cd /home/z/my-project/gateway/base && cp docs/STAGE3_POOLING.md /home/z/my-project/download/Stage3_P
+  BASH #435: cd /home/z/my-project/gateway/base && rg -n "egg-info" .gitignore || echo "*.egg-info/" >> .gitignor
+  BASH #436: cd /home/z/my-project/gateway/base && /home/z/.venv/bin/python -m pytest -q 2>&1 | tail -1 && git co
+  BASH #437: cat >> /home/z/my-project/worklog.md <<'EOF'
+  WRITE #469: /home/z/my-project/gateway/base/ledger.py (28728 chars)
+  EDIT #470: /home/z/my-project/gateway/base/ledger.py
+  EDIT #473: /home/z/my-project/gateway/base/ledger.py
+  BASH #474: cd /home/z/my-project/gateway/base && python3 - <<'EOF'
+  MULTIEDIT #480: /home/z/my-project/gateway/base/server.py (2 edits, orig ok)
+  SKIP Edit #481 (failed originally): /home/z/my-project/gateway/base/server.py :: No replacement was performed, old_str `# ── Stage 4: immutable cost ledger — app
+  EDIT #482: /home/z/my-project/gateway/base/server.py
+  MULTIEDIT #483: /home/z/my-project/gateway/base/server.py (7 edits, orig ok)
+  MULTIEDIT #484 (failed orig): prefix stop at sub[1] (nomatch), 1 applied
+  MULTIEDIT #485 (failed orig): prefix stop at sub[0] (nomatch), 0 applied
+  MULTIEDIT #488: /home/z/my-project/gateway/base/server.py (2 edits, orig ok)
+  BASH #490: cd /home/z/my-project/gateway/base && python3 - <<'EOF'
+  MULTIEDIT #491: /home/z/my-project/gateway/base/server.py (2 edits, orig ok)
+  EDIT #492: /home/z/my-project/gateway/base/server.py
+  EDIT #493: /home/z/my-project/gateway/base/server.py
+  EDIT #494: /home/z/my-project/gateway/base/server.py
+  BASH #496: cd /home/z/my-project/gateway/base && cat >> router_config.example.yaml <<'EOF'
+  EDIT #497: /home/z/my-project/gateway/base/tests/fixtures/router_config.fixture.yaml
+  MULTIEDIT #499: /home/z/my-project/gateway/base/tools/capture_golden.py (4 edits, orig ok)
+  EDIT #500: /home/z/my-project/gateway/base/tools/capture_golden.py
+  MULTIEDIT #502: /home/z/my-project/gateway/base/tools/capture_golden.py (3 edits, orig ok)
+  EDIT #503: /home/z/my-project/gateway/base/tests/test_security.py
+  MULTIEDIT #505: /home/z/my-project/gateway/base/.github/workflows/ci.yml (2 edits, orig ok)
+  EDIT #516: /home/z/my-project/gateway/base/ledger.py
+  MULTIEDIT #519: /home/z/my-project/gateway/base/ledger.py (5 edits, orig ok)
+  WRITE #521: /home/z/my-project/gateway/base/tests/test_ledger.py (13369 chars)
+  MULTIEDIT #523: /home/z/my-project/gateway/base/tests/test_ledger.py (2 edits, orig ok)
+  WRITE #525: /home/z/my-project/gateway/base/tests/test_billing.py (14942 chars)
+  EDIT #527: /home/z/my-project/gateway/base/tests/test_billing.py
+  EDIT #528: /home/z/my-project/gateway/base/tests/test_billing.py
+  EDIT #530: /home/z/my-project/gateway/base/tests/test_billing.py
+  BASH #532: cd /home/z/my-project/gateway/base && python3 - <<'EOF'
+
+=== DRIFT REPORT ===
+NONE

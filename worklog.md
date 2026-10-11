@@ -1,0 +1,166 @@
+---
+Task ID: 1
+Agent: Super Z (main agent)
+Task: Fetch GitHub metadata (stars, description, last update) for 57 Hermes-related repos and rank by relevance/activity
+
+Work Log:
+- Filtered 57 unique Hermes repos from 100 supplied links (previous turn, scripts/filter_hermes.py)
+- Loaded xlsx skill + read scenes/create.md, engines/design.md, quality/pipeline.md, templates/base.py API
+- GitHub API rate limit (shared IP, 60/hr) exhausted; wrote scripts/fetch_gh_meta.py with bounded rate-limit wait — fetched 15/57 via API
+- Fallback HTML scraper scripts/scrape_gh_html.py: repo page (stars, forks, og:description) + commits.atom (last push) — recovered 40 more; total 55/57 found, 2 confirmed 404 (enochosbot-bot/hermes-backdoor, omiinaya/hermes-proxy-relay)
+- scripts/rank_hermes.py: composite score = 45% activity (exp(-days_idle/90), as-of 2026-09-21) + 35% popularity (log10(1+stars)/log10(1+52)) + 20% relevance (repo-name match 1.0, owner-only 0.4)
+- scripts/build_xlsx.py: workbook with live formulas (Days Idle, Activity, Popularity, Composite), Ranking + Methodology + Review sheets, data-bar CF, hyperlinks, skill design system
+- QA chain: recalc (228 formulas, 0 errors) -> audit (0 errors; 31 legitimate zero-values) -> scan (2 intentional range-check patterns) -> validate (exit 0); Review sheet all PASS (57 rows, 256 total stars)
+
+Stage Summary:
+- Deliverable: /home/z/my-project/download/hermes_repos_ranked.xlsx (validated release)
+- Raw snapshot: /home/z/my-project/scripts/gh_meta_raw.json; ranked: gh_meta_ranked.json
+- Top 3: BlockRunAI/ClawRouter-Hermes (92.2), PlayForm/Aphrodite-Hermes (87.1), kjames2001/hermes-router-proxy (83.7)
+- 55 repos verified live; 2 do not exist (404)
+
+---
+Task ID: 4
+Agent: Super Z (main agent)
+Task: Adopt operating profile overlay, apply find-skills, synthesize 5 cluster audits into forensic dossier with base selection and migration plan; halt at approval gate
+
+Work Log:
+- Fetched and reviewed external profile smp5.4pd.md (raw.githubusercontent.com/marktantongco/opencode-os): adopted mode/evidence-first output overlay; deviations documented (token budget, stricter safety boundary)
+- Fetched skills.sh/trending (373KB) and vercel-labs/skills find-skills SKILL.md; verified agent-browser/agent-skills families on leaderboard; emulated unverifiable named skills natively
+- Launched 5 parallel general-purpose sub-agents (Task 3-a..3-e) auditing 65 repos; all returned structured findings + appended worklog entries
+- Synthesis: Hermes identity disambiguated = NousResearch hermes-agent (open-source); census: 15 BYPASS, 3 RESELLING, 11 METERING, 36 NONE/UNCLEAR; compliance boundary enforced (bypass class excluded from selection)
+- Weighted scorecard (7 criteria): polyrouter 93.5 (AGPL, reference-only), ClawRouter-Hermes 81.0, kjames/hermes-router-proxy 82.0 (BASE), llm-keypool 74.5 (runner-up), O-Muse-Saver 73.0, neostryder 73.0, gemini-rate-proxy 71.5, free-llm-router 70.0
+- BASE = kjames2001/hermes-router-proxy (MIT, self-hosted metering router); conflicts C1-C7 resolved; 17-row best-implementation matrix; 9-stage migration plan with gates; 10-risk register; test plan
+- Generated docx via docx skill (R1 cover/DM-1, 3-section, TOC w/ 44 entries, scorecard chart PNG); ran add_toc_placeholders.py (exit 0), patch_footers.py (ROMAN/arabic + pgNumType strip), postcheck.py = 0 errors; render smoke test = 26 pages
+
+Stage Summary:
+- Deliverable: /home/z/my-project/download/Hermes_Ecosystem_Forensic_Analysis_and_Gateway_Plan.docx (26 pages, validated)
+- Status: PLAN COMPLETE - HARD STOP AT APPROVAL GATE (decision points D1-D4 pending user authorization)
+- Compliance: BYPASS/RESELLING classes excluded from selection and implementation scope; free-unlimited goal met via legitimate lanes (self-hosted agent + free tiers + local open-weight models + own metering layer)
+
+---
+Task ID: 5
+Agent: Super Z (main agent)
+Task: Pre-Stage-0 freshness re-validation gate (Tactical suggestion at the approval gate); gate remains OPEN, no implementation
+
+Work Log:
+- Reconstructed gate state from worklog + scripts/research/report_data.js (Ch.9 stages, Ch.13 D1-D4 definitions)
+- Wrote scripts/freshness_recheck.py: re-scraped 17 repos (11 decision-critical + 10 recent-pushed pool repos) via GitHub HTML + commits.atom; no api.github.com calls; redirect detection for renames/transfers
+- Snapshot saved to scripts/freshness_2026-09-22.json (asof 2026-09-22)
+
+Stage Summary:
+- 17/17 live; 0 not_found, 0 archived, 0 moved/renamed; all star counts unchanged
+- D1 BASE kjames2001/hermes-router-proxy: ok, not archived, 5d idle, 10 stars -> recommendation CONFIRMED
+- D1 ALT izzoa/polyrouter: ok, 2d idle, 23 stars (adjacent repo, first snapshot - no delta baseline)
+- 11 repos pushed within 30d as of 2026-09-22 (dossier counted 9 at 2026-09-21; delta = one boundary-count case + faelsete/hy3-hermes-proxy which pushed NEW today but is BYPASS-class/REJECT, no selection impact)
+- piyush-tyagi-13/llm-keypool (runner-up): 65 stars, 139d idle - traction up, activity down; runner-up path unaffected
+- Freshness gate verdict: PASS; no scorecard or D1-D4 recommendation changes
+- Status: APPROVAL GATE STILL OPEN - awaiting explicit user authorization of D1-D4 before Stage 0
+
+---
+Task ID: 6 (Stage 0)
+Agent: Super Z (main agent)
+Task: Stage 0 - Baseline and truth-setting (authorized: approve D1+D2, 2026-09-22)
+
+Work Log:
+- Recorded authorization: D1 (kjames2001/hermes-router-proxy BASE, polyrouter clean-room reference) + D2 (Stages 0-5 core v1 scope); D3 deferred (INVESTIGATE items stay at gate); D4 self-hosted adopted as recommended default
+- Cloned base into gateway/base; upstream pin 0a9560e (matches audit snapshot pushed_at exactly); branch stage-0-baseline
+- First-hand audit: full tree read (21 files, ~5300 LOC); architecture map (core proxy / trace / 5-tier classifier / deploy); dossier claims verified - "no test suite" REFINED (test_trace.py=27 passing tests cover trace.py only, core zero tests), auth/CORS/no-attribution gaps CONFIRMED, MIT CORRECTED to MIT-by-file-header-claim (no root LICENSE)
+- Security findings: shipped config disables auth; CORS * + credentials; router_config.yaml tracked despite .gitignore (no literal secrets, endpoint topology exposed)
+- Scaffold (additive-only): pyproject.toml (ruff E4/E7/E9/F + per-file ratchet ignores; mypy 2 module overrides), .github/workflows/ci.yml, docs/STAGE0_SOURCE_AUDIT.md
+- Golden fixtures: tools/capture_golden.py runs UNMODIFIED server vs deterministic stub (fixed ids/bodies, scripted 500); 10 transcripts incl. SSE [DONE] passthrough, fallback cascade (500->200 + hermes_router.fallback_used), session cache_hit, multimodal list passthrough, error contract; volatile fields normalized; trace attribution by file-offset (fixed 05a/05b shared-key contamination)
+- tests/test_golden_fixtures.py: 20 offline contract tests; fixed golden_index.json glob collision
+- Gates: ruff 0 / mypy 0 / pytest 47 passed (27 upstream trace + 20 fixture); extended rule debt (42 findings) catalogued as ratchet
+- Commit 3c4d789 (17 files, +1290/-0); memo copied to download/Stage0_Source_Audit_Memo.md
+
+Stage Summary:
+- Stage 0 exit gate: PASS (memo + green CI + fixture suite committed, additive-only verified)
+- Open owner decision: root LICENSE file (headers claim MIT; deferred to explicit owner instruction)
+- Next: Stage 1 security hardening (localhost bind, mandatory auth, encrypted key store, secrets redaction, CORS lockdown, pip-audit/bandit), then re-capture fixtures to diff posture
+
+---
+Task ID: 7 (Stage 1)
+Agent: Super Z (main agent)
+Task: Stage 1 - Security hardening (per approved D1+D2, Stages 0-5)
+
+Work Log:
+- Patched server.py: validate_security_posture() fail-closed startup (refuses authless/empty-key boots); verify_auth mandatory-by-default with explicit mode:disabled opt-out; CORS lockdown (off by default, allow-list honors credentials, wildcard drops them); localhost default bind + ROUTER_HOST/PORT env overrides + loud 0.0.0.0 warnings; RedactFilter (Bearer/sk-/rk-/fk- scrubbing) on root handler
+- New keystore.py: Fernet-encrypted alias store (.router/keys.enc 0600, master key env-only), ks: refs resolve in every key position, fail-closed KeystoreError, CLI genkey/put/list/delete
+- Hygiene: git rm --cached router_config.yaml (gitignore intent honored); example config hardened (auth docs + 127.0.0.1); Dockerfile: +cryptography, +ROUTER_HOST=0.0.0.0 (container-internal)
+- Security gates: bandit clean on runtime surface (3 documented nosec B104 on bind-guard literals); pip-audit drove upgrades fastapi 0.141.1, starlette 1.6.0, cryptography 50.0.1 (GHSA-537c-gmf6-5ccf), anyio 4.14.2, idna 3.20, click 8.3.3; requirements-audit.txt pins 29-dist closure; both gates in CI
+- tests/test_security.py: 14 live-process tests (negative authz matrix, authless/empty-key start refusal, explicit opt-out, CORS x4, keystore roundtrip/at-rest/wrong-master/missing-alias/CLI/e2e, log redaction)
+- Golden fixtures re-captured twice (post-hardening + post-upgrade): 11 scenario transcripts byte-identical to Stage 0; intended deltas = auth headers on success fixtures + new 401 fixtures 08/09
+- Ratchet: R-L2 (8x E731) + R-M1 (3 mypy quirks) CLEARED, both overrides retired; fixed 12 mypy try/except-import variant errors via targeted type: ignore[misc,no-redef]
+- Incident: stage-1 commit swept unintended file-mode flips (644->755, content identical); restored via chmod + chore commit ddcc8d4; 0 flips remain vs baseline
+- Stage 1 memo: docs/STAGE1_HARDENING.md (+ download copy)
+
+Stage Summary:
+- Stage 1 exit gate: PASS (security checklist all x; 14/14 negative authz; no plaintext secrets on disk)
+- Gates: ruff 0 / mypy 0 / bandit clean / pip-audit clean / pytest 66 passed
+- Commits: a2498a5 (hardening) + ddcc8d4 (mode restore)
+- Next: Stage 2 provider abstraction (internal Provider interface, neostryder-style registry + Anthropic translation as adapters, per-adapter contract tests)
+
+---
+Task ID: 8 (Stage 2)
+Agent: Super Z (main agent)
+Task: Stage 2 - Provider abstraction (per approved D1+D2, Stages 0-5)
+
+Work Log:
+- Repaired workspace recurrence: all 40 tracked files mode-flipped 644->755 again (content unchanged, 0 insertions/deletions); fixed durably via git config core.fileMode false instead of another chmod chore commit
+- New providers.py (~700 LOC, zero deps): ProviderAdapter ABC, BuiltRequest, StreamTranslator (byte-exact passthrough base), OpenAICompatAdapter (default), AnthropicAdapter (full request/response translation + SSE synthesis state machine), PROVIDER_REGISTRY + 6 aliases, fail-closed get_provider + validate_provider_config, HERMES_ROUTER_FIXED_EPOCH determinism hook
+- Anthropic contract: system hoist (\n\n join), tool-role merge into single tool_result user message, assistant tool_calls -> tool_use blocks, mandatory max_tokens (request > category default > 4096), images (data-URI base64 / http URL / dropped), tool_choice auto/required/named/none-drops-tools, unsupported-field drop list, stop_reason map, error envelope passthrough; SSE synthesis incl. role-convention chunk, input_json_delta accumulation, finish+usage chunks, [DONE], ping/comment/non-JSON swallow, error termination
+- trace.py: additive provider field on trace_route (Stage 4 ledger seed)
+- server.py surgical integration (+110 net): adapter-resolved call_model (synthetic 502 on unknown provider / untranslatable 200 body), provider-native stream assembly + translator at both SSE pump sites, cross-protocol fallback_provider/fallback2_provider (inherit-primary default), circuit tuple +529 (Anthropic overloaded), boot + hot-reload fail-closed validation, GET /admin/providers registry endpoint, _annotate_provider only for non-openai producers (openai golden bodies stay byte-identical)
+- Harness/config: capture_golden.py dual-protocol stub (+/v1/messages deterministic Anthropic endpoint), scenarios 10-14 (anthropic nonstream/stream/cross-protocol cascade/tool_call/admin-providers snapshot), RUNTIME_FILES + providers.py in capture harness AND tests/test_security.py (omission caused 6 boot failures - fixed); fixture config gained anthropic category with explicit openai fallback
+- tests/test_providers.py: 32 mocked contract tests; caught 2 real bugs pre-capture (tool_result blocks never translated; system join separator test expectation)
+- Fixture re-capture: 17 fixtures; reviewed diff - openai response bodies byte-identical, deltas = provider field in route events + anthropic metric series + index/config (all intended); +5 behavior contracts (test_10..14) pinned in test_golden_fixtures.py
+- Gates: ruff 0 (0.16.8) / mypy 0 (2.3.1, 4 files) / bandit clean / pip-audit clean / pytest 108 passed (66 -> +32 unit +5 fixture contracts +5 schema); no new ignores or debt
+- Memo: docs/STAGE2_PROVIDERS.md (+ download copy)
+
+Stage Summary:
+- Stage 2 exit gate: PASS (all adapters pass contract tests; base behavior regression-diff clean)
+- Registry: openai (default, 6 aliases) + anthropic; fail-closed at boot, hot-reload, and dispatch
+- Gates green under NEWER toolchain (ruff 0.16.8 / mypy 2.3.1 after workspace reset) - ratchet did not loosen
+- Next: Stage 3 pooling + free-tier catalog (keypool 429-header-aware cooldown rotation, capability tags, catalog ingestion + refresh job)
+
+---
+Task ID: 9 (Stage 3)
+Agent: Super Z (main agent)
+Task: Stage 3 - Key pooling + free-tier catalog (per approved D1+D2, Stages 0-5; directed "Proceed stage 3" after stages 0-2 verified complete via git log + worklog)
+
+Work Log:
+- Verified repo state: stages 0-2 already committed (3c4d789, a2498a5/ddcc8d4, d98cf52); dossier Ch.9 stage-3 row confirmed scope = keypool pooling (429 header-aware cooldown, capability tags) + free-tier catalog with refresh job; exit criteria = chaos tests, seven-tier catalog, header-matched cooldowns
+- New keypool.py (~500 LOC): KeyPool with lazy acquire / acquire_all (round-robin over available keys), report_result (429 -> header-derived cooldown, 401/403 -> quarantine, 2xx -> reset), parse_retry_after (Retry-After seconds/HTTP-date with RFC past-date=0, x-ratelimit-reset duration tokens, default, [0,max] clamp), build_pools/validate_pool_config (fail-closed: mutual exclusions, unknown refs, dup labels), process-wide registry; secrets via Stage 1 resolver only, never surfaced
+- New catalog.py + catalog/free_tiers.yaml: seven audited free tiers (groq, cerebras, mistral, google_gemini, openrouter, sambanova, nous_portal) with confidence-marked limits; CatalogStore with validate-then-atomic-swap refresh (file + opt-in remote pull: allow_remote gate, 1MiB cap, no redirects), last-good retention, catalog_ref ingest (explicit config wins, unknown refs fail closed)
+- server.py: call_model pooled branch (translate once, rotate headers only, one attempt per key, exhaustion -> synthetic 429 pool_exhausted -> existing cascade), 503-retry policy extracted to shared _post_with_503_retry, single-key branch byte-identical; route_request_stream pooled candidates + rotate/quarantine; fallback_key_pool/fallback2_key_pool plumbing; _stage3_bootstrap (validate-then-commit, all-or-nothing reload) in startup/reload/main; /admin/pools, /admin/pools/{name}/unlock, /admin/catalog(+refresh); /metrics pool counters + per-pool availability gauges
+- trace.py additive: key_id on trace_route, from_key_id on trace_key_rotation (Stage 4 ledger seed: stable <pool>/<label> ids)
+- Fixed 4 issues found by own gates/fixtures: KeyError api_key_env on pooled primaries (streaming crash, caught by capture), validator early-return skipping fallback pool refs, RFC 7231 past-date Retry-After semantics, unused imports
+- Capture harness: stub discriminates pooled bearer keys (deterministic 429 w/ retry-after:1), 3 disjoint pools, scenarios 15 rotation / 16 exhaustion->cascade / 17 stream rotation (circuit opens at 3rd consecutive failure incl. 16, re-closes on success - verified deterministic via timestamped JSONL) / 92 admin pools; fixture config + 3 pooled categories
+- Re-captured 21 fixtures: 14 behavior fixtures byte-identical to Stage 2; deltas only in 14/91 (new categories + pool counters) + 4 new pool contracts pinned
+- Gates: ruff 0.16.8 = 0, mypy 2.3.1 (6 files) = 0, bandit = clean, pip-audit = clean, pytest = 196 passed (was 108; +41 keypool incl. live e2e rotation + 60-task concurrency chaos, +21 catalog incl. remote-pull MockTransport, +26 fixture/schema)
+- Memo: docs/STAGE3_POOLING.md (+ download/Stage3_Pooling_Memo.md); example config + CI mypy/bandit 6-file lists updated; commit 7777b9f (22 files, +3362/-84); toolchain reinstalled post workspace-reset at identical versions (ratchet intact)
+
+Stage Summary:
+- Stage 3 exit gate: PASS (all three dossier exit criteria met and test-pinned)
+- Pooling: 429-aware rotation + capability tags + quarantine/unlock, orthogonal to circuit breaker; exhaustion engages existing cascade
+- Catalog: seven-tier snapshot + refresh job + fail-closed ingest; key ids plumbed to traces as ledger seed
+- Next: Stage 4 immutable cost ledger (strategic moat, "don't rush it" per owner at approval gate) - hash-chained per-request cost records keyed by provider/key_id/session identifiers stabilized in stages 2-3
+
+---
+Task ID: 10 (Stage 4 — completion after session recovery)
+Agent: Super Z (main agent)
+Task: Recover interrupted Stage 4 (billing plane) from a collapsed session and finish the remaining exit-gate work
+
+Work Log:
+- Session context: the previous conversation was interrupted at ~90% Stage 4 (environment collapse right after the full-suite green run); its workspace did not survive into the new session
+- Recovery: the shared-chat API preserved the complete tool-call history (538 calls, 9 assistant turns) — extracted it via the share/messages/batch endpoints, rebuilt an ordered manifest, and replayed all Write/Edit/MultiEdit calls plus the 36 state-mutating Bash commands (with recorded prefix-stop semantics for partially-applied edit batches) against a fresh clone of upstream 0a9560e
+- Replay result: ZERO drift — every edit matched exactly as recorded; reconstructed state verified against the recorded interruption point (same pytest grid 242 passed, same mypy/ruff/bandit posture); stage commits 0-3 recreated on stage-0-baseline
+- Completed remaining Stage 4: fixed pending gate findings (E402/F401 on the new test files, pytest>=9.0.3 floor after PYSEC-2026-1845); re-captured golden fixtures with scenarios 18-20 (33 fixtures, was 21 scenarios)
+- Diff review caught a real bug: stream-path ledger records carried tier=null and fallback_level=attempt_idx+1 (primary=1, mislabeled under 3-strike skips) — fixed to match the non-stream contract (tier injection + label-based levels primary=0/fallback1=1/fallback2=2) on the four ledger append sites only; the five trace_route sites keep Stage 3 committed semantics
+- Added 6 fixture contract tests (two-key attribution e2e with exact integer costs, 402 budget block with no-trace-events proof, 403 admin gating, vk listing secret-free, plaintext-token sweep)
+- README: new Billing Plane section + API endpoint table extended with the Stage 2/3/4 admin surfaces; docs/STAGE4_BILLING.md memo written; Stage1 memo copy restored (missed by the replay's query classification)
+
+Stage Summary:
+- Stage 4 exit gate: PASS — commit 306ca11; ledger immutability tests (3 tamper classes + HMAC + restart durability + on-disk mutation), budget-block tests (cost+token modes, raise-to-unblock), attribution e2e with two virtual keys — all green and fixture-pinned
+- Gates: ruff 0 · mypy 0 (7 files) · bandit 0 issues · pip-audit clean (32-dist closure) · pytest 259/259 (was 196)
+- Recovery provenance: repo state derived entirely from the recorded tool-call history, not hand-reconstruction; the reconstructed pre-completion state matched the recorded gate output exactly before any new work began
+- Next: Stage 5 per approved D2 (remaining v1 scope) — say proceed Stage 5 when ready
