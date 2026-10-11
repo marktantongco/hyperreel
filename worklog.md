@@ -164,3 +164,24 @@ Stage Summary:
 - Gates: ruff 0 · mypy 0 (7 files) · bandit 0 issues · pip-audit clean (32-dist closure) · pytest 259/259 (was 196)
 - Recovery provenance: repo state derived entirely from the recorded tool-call history, not hand-reconstruction; the reconstructed pre-completion state matched the recorded gate output exactly before any new work began
 - Next: Stage 5 per approved D2 (remaining v1 scope) — say proceed Stage 5 when ready
+---
+Task ID: 11 (Stage 5 — completion after session recovery)
+Agent: Super Z (main agent)
+Task: Recover the collapsed Stage 5 (cost guard) session from the surviving workspace and finish all remaining exit-gate work
+
+Work Log:
+- Session context: the previous session collapsed mid-Stage-5; its workspace DID survive (contrary to the auto-generated summary claiming nothing was touched): costguard.py complete (649 LOC, untracked) + server.py partially integrated (+95: pool gate nonstream, watchdog on nonstream lanes, _ledger_append reconciliation hook, _stage5_bootstrap defined but never called)
+- Recovery + audit: read costguard.py + diff in full; identified the unfinished integration — preflight/pacer unwired, bootstrap not called at any of the 3 sites, cg_ticket never passed from call sites, no admin endpoint, no metrics, no tests, no fixtures, no memo, no commit
+- Hardened the carried-over module (3 fixes): pool_gate made atomic across pool limiters (was admit-then-check); cost_guard.enabled must be boolean (string "false" no longer truthy-enables); AdmissionTicket.is_admin so admin tickets skip principal-scope corrections (fixture-diff caught admin bare-delta corruption of principal token windows)
+- server.py integration completed: _stage5_bootstrap wired into _startup / reload / main; preflight + pacer in chat_completions after the budget gate (402 precedence preserved) returning 429 cost_guard_rate_limited with full verdict; pool gate added to the streaming lane (pool-exhaustion semantics); watchdog observe added at the stream !=200 funnel and the 503-retry branch; cg_ticket threaded to all 7 _ledger_append call sites with _cg_abandon on every terminal path; GET /admin/costguard; nine cost_guard_* counters on /metrics (guard = single source)
+- tests/test_costguard.py (66 tests): sliding-window/limiter boundary math (exact-limit admit, progressive-expiry retry hints, identity isolation, signed corrections), pacer ceilings (burst/steady/refill cap via injected clocks), watchdog semantics (status filter, ring bound 128, billing_visibility ok/leaking/disabled), estimation over str+multimodal, preflight all-or-nothing admission, pool-gate atomicity, reconcile idempotence + admin symmetry regression, 15-case fail-closed config matrix; live e2e: boot refusal, admin-only endpoint, request/token/pool boundaries, budget-precedence (402 not 429), injected-402 watchdog, pacer ceiling on a dedicated server, metrics surface, hot-reload swap/invalid-fail-closed/absent-clears
+- Capture harness: stub injects deterministic 402 on "billing-leak" (both protocols); guard_pool + pooled_guard category + cost_guard fixture config (limits chosen so each block IS the proof: VK_E token limit 19 — estimate-only 9+9 fits, reconciled 11+9 does not); scenarios 21a-d (VK_D requests 2/2 boundary), 22a-c (VK_E reconciliation proof used=11), 23a-b (guard_pool synthetic 429 -> 502 envelope), 24a (watchdog 402), 93 (admin snapshot, vk labels + ts/retry scrubbed); RUNTIME_FILES += costguard.py in all 3 harnesses
+- Fixture re-capture: 43 fixtures (was 33); diff review vs Stage 4: 29/33 byte-identical (all behavior fixtures 01-20 unchanged with the guard enabled and admitting); intended deltas only: 14 (pooled_guard in provider map), 91 (9 cost_guard metric names + pooled_guard lines), 92 (guard_pool/key-g counters), index
+- Docs: docs/STAGE5_COSTGUARD.md memo (+ download copy) with boundary-arithmetic table and exit-gate verdict; README Cost Guard section + endpoint row; router_config.example.yaml documented cost_guard block; CI mypy/bandit lists += costguard.py
+- Gates: ruff 0 / mypy 0 (8 files) / bandit clean / pip-audit clean (closure unchanged, stdlib-only module) / pytest 340 passed (was 259)
+
+Stage Summary:
+- Stage 5 exit gate: PASS — commit 0c6cddb (27 files, +3387/-28); all three dossier exit criteria test-pinned and fixture-pinned
+- Cost-guard plane live: sliding-window limiters (principal/pool/global x requests/tokens) with estimate-to-actual reconciliation, billing-leak watchdog (401/402 + ledger cross-check), pacer; fail-closed at boot, reload, and dispatch; zero behavior change when absent (29 fixtures byte-identical)
+- Watchdog observes but never auto-heals (heal-to-free-path deferred to Stage 6 ops per dossier cost-guard plane split)
+- v1 feature scope (D2) is now COMPLETE through Stage 5; remaining per plan: Stage 6 (operations & UX — dashboard, alerting, compose profile, runbook) — say proceed Stage 6 when ready

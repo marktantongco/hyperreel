@@ -1,0 +1,650 @@
+     1→"""Cost guard for the Hermes Router-Proxy (Stage 5).
+     2→
+     3→Three cooperating mechanisms between the Stage 4 budget gate and upstream
+     4→dispatch:
+     5→
+     6→* **Sliding-window limiters** (RPM / TPM / RPD generalized as
+     7→  ``requests``/``tokens`` over an arbitrary ``window_seconds``) in three
+     8→  scopes: ``principal`` (per virtual key; the admin gateway key is exempt,
+     9→  mirroring the Stage 4 budget gate), ``pool`` (per key-pool free-tier
+    10→  ceiling, enforced at the pooled dispatch door) and ``global`` (every
+    11→  request, admin included).
+    12→* **Estimate-to-actual reconciliation** — requests are admitted against a
+    13→  prompt-token estimate (chars / ``estimate_chars_per_token``); when the
+    14→  completion's real usage arrives at the ledger-append choke point, the
+    15→  estimate is reconciled to the actual total via a signed correction event
+    16→  on the principal/global token windows. Drift (|actual - estimate|) is
+    17→  accumulated for the reconciliation report (risk R6).
+    18→* **Billing-leak watchdog** — upstream 401/402 responses (configurable)
+    19→  are recorded as leak events: Stage 3 pooling owns 429 (cooldown) and
+    20→  401/403 (quarantine), but a 402 "payment required" from a provider is a
+    21→  *billing* signal nobody else owns — it means the flat-cost lane is
+    22→  degrading (risk R2). The watchdog also cross-checks successful
+    23→  completions against ledger appends (billing visibility).
+    24→
+    25→**Pacer** — a token-bucket dispatch smoother (``max_burst`` immediate
+    26→admissions, then ``requests_per_second`` steady) so the gateway holds
+    27→under configured ceilings instead of bursting into provider 429s.
+    28→
+    29→Fail-closed: invalid ``cost_guard`` configuration refuses startup /
+    30→reload (``CostGuardError``). A missing section disables the guard with
+    31→zero behavior change (pre-Stage-5 configs and fixtures stay identical).
+    32→
+    33→Concurrency: one guard-wide lock serializes preflight / pool-gate /
+    34→reconcile check-and-admit pairs; the pacer and watchdog carry their own
+    35→locks. All operations are in-memory and O(window events) — no I/O under
+    36→any lock.
+    37→
+    38→License: MIT
+    39→"""
+    40→
+    41→from __future__ import annotations
+    42→
+    43→import math
+    44→import re
+    45→import threading
+    46→import time
+    47→from collections import deque
+    48→from dataclasses import dataclass, field
+    49→from typing import Any, Deque
+    50→
+    51→__all__ = [
+    52→    "CostGuardError", "LimiterRule", "AdmissionTicket", "SlidingWindow",
+    53→    "Limiter", "Pacer", "BillingWatchdog", "CostGuard", "build_cost_guard",
+    54→    "SCOPES", "DIMENSIONS", "slugify",
+    55→]
+    56→
+    57→# ── Constants ───────────────────────────────────────────────────────────────
+    58→
+    59→SCOPES = ("principal", "pool", "global")
+    60→DIMENSIONS = ("requests", "tokens")
+    61→DEFAULT_WATCHDOG_STATUSES = (401, 402)
+    62→DEFAULT_CHARS_PER_TOKEN = 4
+    63→_WATCHDOG_EVENT_LIMIT = 128
+    64→
+    65→
+    66→class CostGuardError(RuntimeError):
+    67→    """Raised on invalid cost_guard configuration (fail closed)."""
+    68→
+    69→
+    70→def slugify(name: str) -> str:
+    71→    """Metric-safe identifier fragment for a limiter name."""
+    72→    return re.sub(r"[^0-9a-zA-Z_]", "_", name)
+    73→
+    74→
+    75→# ── Sliding window ──────────────────────────────────────────────────────────
+    76→
+    77→@dataclass
+    78→class LimiterRule:
+    79→    """One configured limiter (immutable after validation)."""
+    80→
+    81→    name: str
+    82→    scope: str            # one of SCOPES
+    83→    dimension: str        # "requests" | "tokens"
+    84→    limit: int            # max admitted weight inside the window
+    85→    window_seconds: float
+    86→
+    87→
+    88→class SlidingWindow:
+    89→    """True sliding window over (timestamp, weight) events.
+    90→
+    91→    Weights are ints (request counts / token counts); reconciliation appends
+    92→    signed corrections (actual - estimate), so the in-window sum is exact
+    93→    for principal/global token limiters.
+    94→    """
+    95→
+    96→    __slots__ = ("_events",)
+    97→
+    98→    def __init__(self) -> None:
+    99→        self._events: Deque[tuple[float, int]] = deque()
+   100→
+   101→    def prune(self, now: float, window: float) -> None:
+   102→        horizon = now - window
+   103→        while self._events and self._events[0][0] <= horizon:
+   104→            self._events.popleft()
+   105→
+   106→    def sum(self) -> int:
+   107→        return sum(w for _, w in self._events)
+   108→
+   109→    def event_count(self) -> int:
+   110→        return len(self._events)
+   111→
+   112→    def append(self, ts: float, weight: int) -> None:
+   113→        self._events.append((ts, weight))
+   114→
+   115→    def retry_after(self, now: float, weight: int, limit: int,
+   116→                    window: float) -> float:
+   117→        """Seconds until enough weight expires for ``weight`` to fit.
+   118→
+   119→        Walks the events oldest-first simulating progressive expiry; if the
+   120→        window fully draining still cannot fit the weight (the request alone
+   121→        exceeds the limit), returns the full window as the drain horizon.
+   122→        """
+   123→        remaining = self.sum()
+   124→        if remaining + weight <= limit:
+   125→            return 0.0
+   126→        for ts, w in self._events:
+   127→            remaining -= w
+   128→            if remaining + weight <= limit:
+   129→                return max(0.0, (ts + window) - now)
+   130→        return float(window)
+   131→
+   132→
+   133→class Limiter:
+   134→    """A rule plus per-identity sliding windows and counters."""
+   135→
+   136→    def __init__(self, rule: LimiterRule):
+   137→        self.rule = rule
+   138→        self._windows: dict[str, SlidingWindow] = {}
+   139→        self.admits = 0
+   140→        self.blocks = 0
+   141→
+   142→    def _window(self, identity: str) -> SlidingWindow:
+   143→        win = self._windows.get(identity)
+   144→        if win is None:
+   145→            win = SlidingWindow()
+   146→            self._windows[identity] = win
+   147→        return win
+   148→
+   149→    def used(self, identity: str, now: float) -> int:
+   150→        win = self._windows.get(identity)
+   151→        if win is None:
+   152→            return 0
+   153→        win.prune(now, self.rule.window_seconds)
+   154→        return win.sum()
+   155→
+   156→    def check(self, identity: str, weight: int, now: float) -> dict[str, Any]:
+   157→        """Verdict without mutation: {allowed, used, limit, retry_after...}."""
+   158→        win = self._window(identity)
+   159→        win.prune(now, self.rule.window_seconds)
+   160→        used = win.sum()
+   161→        allowed = used + weight <= self.rule.limit
+   162→        retry = 0.0 if allowed else win.retry_after(
+   163→            now, weight, self.rule.limit, self.rule.window_seconds)
+   164→        return {
+   165→            "allowed": allowed,
+   166→            "limiter": self.rule.name,
+   167→            "scope": self.rule.scope,
+   168→            "identity": identity,
+   169→            "dimension": self.rule.dimension,
+   170→            "limit": self.rule.limit,
+   171→            "used": used,
+   172→            "window_seconds": self.rule.window_seconds,
+   173→            "retry_after_seconds": round(retry, 3),
+   174→        }
+   175→
+   176→    def admit(self, identity: str, weight: int, now: float) -> None:
+   177→        self._window(identity).append(now, weight)
+   178→        self.admits += 1
+   179→
+   180→    def correct(self, identity: str, delta: int, now: float) -> None:
+   181→        """Reconciliation correction event (signed; no admit counter)."""
+   182→        if delta:
+   183→            self._window(identity).append(now, delta)
+   184→
+   185→    def identities(self, now: float) -> dict[str, dict[str, int]]:
+   186→        """In-window snapshot per identity (pruned first)."""
+   187→        out: dict[str, dict[str, int]] = {}
+   188→        for ident, win in self._windows.items():
+   189→            win.prune(now, self.rule.window_seconds)
+   190→            out[ident] = {"used": win.sum(), "events": win.event_count()}
+   191→        return out
+   192→
+   193→
+   194→# ── Pacer (token bucket) ────────────────────────────────────────────────────
+   195→
+   196→class Pacer:
+   197→    """Global dispatch smoother: burst now, then hold requests_per_second."""
+   198→
+   199→    def __init__(self, requests_per_second: float, max_burst: int):
+   200→        self.requests_per_second = float(requests_per_second)
+   201→        self.max_burst = int(max_burst)
+   202→        self._tokens = float(max_burst)
+   203→        self._last = time.monotonic()
+   204→        self._lock = threading.Lock()
+   205→        self.waits_total = 0
+   206→        self.last_wait_seconds = 0.0
+   207→
+   208→    def acquire(self, now: float | None = None) -> float:
+   209→        """Reserve one dispatch slot; returns seconds the caller must wait."""
+   210→        now = time.monotonic() if now is None else now
+   211→        with self._lock:
+   212→            elapsed = max(0.0, now - self._last)
+   213→            self._tokens = min(
+   214→                float(self.max_burst), self._tokens + elapsed * self.requests_per_second)
+   215→            self._last = now
+   216→            self._tokens -= 1.0
+   217→            wait = 0.0 if self._tokens >= 0 else -self._tokens / self.requests_per_second
+   218→            if wait > 0:
+   219→                self.waits_total += 1
+   220→            self.last_wait_seconds = wait
+   221→            return wait
+   222→
+   223→    def describe(self) -> dict[str, Any]:
+   224→        with self._lock:
+   225→            return {
+   226→                "enabled": True,
+   227→                "requests_per_second": self.requests_per_second,
+   228→                "max_burst": self.max_burst,
+   229→                "pace_waits_total": self.waits_total,
+   230→                "last_wait_seconds": round(self.last_wait_seconds, 3),
+   231→            }
+   232→
+   233→
+   234→# ── Billing-leak watchdog ───────────────────────────────────────────────────
+   235→
+   236→@dataclass
+   237→class WatchdogEvent:
+   238→    ts: str
+   239→    status: int
+   240→    model: str
+   241→    key_id: str | None
+   242→
+   243→    def as_dict(self) -> dict[str, Any]:
+   244→        return {"ts": self.ts, "status": self.status,
+   245→                "model": self.model, "key_id": self.key_id}
+   246→
+   247→
+   248→def _now_iso() -> str:
+   249→    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
+   250→
+   251→
+   252→class BillingWatchdog:
+   253→    """Detects billing-plane degradation instead of preventing it.
+   254→
+   255→    Fires on configured upstream statuses (default 401/402 — credential
+   256→    death and provider-side payment/quota signals) and cross-checks
+   257→    completions against ledger appends for visibility loss.
+   258→    """
+   259→
+   260→    def __init__(self, statuses: tuple[int, ...] = DEFAULT_WATCHDOG_STATUSES):
+   261→        self.statuses = frozenset(statuses)
+   262→        self._lock = threading.Lock()
+   263→        self._events: Deque[WatchdogEvent] = deque(maxlen=_WATCHDOG_EVENT_LIMIT)
+   264→        self._by_status: dict[int, int] = {}
+   265→        self.events_total = 0
+   266→        self.completions_total = 0
+   267→        self.usage_missing_total = 0
+   268→
+   269→    def observe(self, status: int, model: str,
+   270→                key_id: str | None) -> bool:
+   271→        """Record one upstream observation; True when it fires the watchdog."""
+   272→        if status not in self.statuses:
+   273→            return False
+   274→        with self._lock:
+   275→            self.events_total += 1
+   276→            self._by_status[status] = self._by_status.get(status, 0) + 1
+   277→            self._events.append(
+   278→                WatchdogEvent(_now_iso(), status, model, key_id))
+   279→        return True
+   280→
+   281→    def note_completion(self, has_usage: bool) -> None:
+   282→        with self._lock:
+   283→            self.completions_total += 1
+   284→            if not has_usage:
+   285→                self.usage_missing_total += 1
+   286→
+   287→    def report(self, *, ledger_enabled: bool,
+   288→               ledger_appends: int) -> dict[str, Any]:
+   289→        with self._lock:
+   290→            events = [e.as_dict() for e in self._events]
+   291→            by_status = {str(k): v for k, v in sorted(self._by_status.items())}
+   292→            completions = self.completions_total
+   293→            usage_missing = self.usage_missing_total
+   294→        if not ledger_enabled:
+   295→            visibility, unbilled = "disabled", 0
+   296→        else:
+   297→            unbilled = max(0, completions - ledger_appends)
+   298→            visibility = "ok" if unbilled == 0 else "leaking"
+   299→        return {
+   300→            "statuses": sorted(self.statuses),
+   301→            "events_total": self.events_total,
+   302→            "by_status": by_status,
+   303→            "events": events,
+   304→            "completions_total": completions,
+   305→            "usage_missing_total": usage_missing,
+   306→            "billing_visibility": visibility,
+   307→            "unbilled_completions": unbilled,
+   308→        }
+   309→
+   310→
+   311→# ── Admission tickets (estimate-to-actual reconciliation) ──────────────────
+   312→
+   313→@dataclass
+   314→class AdmissionTicket:
+   315→    principal_id: str
+   316→    estimated_tokens: int
+   317→    admitted_at: float
+   318→    status: str = "open"  # open | reconciled | abandoned
+   319→    actual_tokens: int | None = None
+   320→
+   321→    def as_dict(self) -> dict[str, Any]:
+   322→        return {
+   323→            "principal_id": self.principal_id,
+   324→            "estimated_tokens": self.estimated_tokens,
+   325→            "status": self.status,
+   326→            "actual_tokens": self.actual_tokens,
+   327→        }
+   328→
+   329→
+   330→# ── Facade ──────────────────────────────────────────────────────────────────
+   331→
+   332→@dataclass
+   333→class _GuardStats:
+   334→    estimates_total: int = 0
+   335→    estimated_tokens_total: int = 0
+   336→    reconciled_total: int = 0
+   337→    actual_tokens_total: int = 0
+   338→    unreconciled_total: int = 0
+   339→    drift_tokens_total: int = 0
+   340→
+   341→
+   342→@dataclass
+   343→class CostGuard:
+   344→    limiters: list[Limiter] = field(default_factory=list)
+   345→    pacer: Pacer | None = None
+   346→    watchdog: BillingWatchdog = field(default_factory=BillingWatchdog)
+   347→    chars_per_token: float = DEFAULT_CHARS_PER_TOKEN
+   348→    _stats: _GuardStats = field(default_factory=_GuardStats, repr=False)
+   349→
+   350→    def __post_init__(self) -> None:
+   351→        self._lock = threading.Lock()
+   352→
+   353→    # ── estimation ──────────────────────────────────────────────────────
+   354→    def estimate_tokens(self, payload: dict[str, Any]) -> int:
+   355→        """Prompt-token estimate: total message text chars / cpt, min 1."""
+   356→        chars = 0
+   357→        for m in payload.get("messages") or []:
+   358→            if not isinstance(m, dict):
+   359→                continue
+   360→            content = m.get("content")
+   361→            if isinstance(content, str):
+   362→                chars += len(content)
+   363→            elif isinstance(content, list):
+   364→                for part in content:
+   365→                    if isinstance(part, dict) and isinstance(part.get("text"), str):
+   366→                        chars += len(part["text"])
+   367→        return max(1, math.ceil(chars / self.chars_per_token))
+   368→
+   369→    # ── preflight: principal + global scopes, pre-routing ───────────────
+   370→    def preflight(self, payload: dict[str, Any], *, principal_id: str,
+   371→                  is_admin: bool,
+   372→                  now: float | None = None) -> tuple[AdmissionTicket | None,
+   373→                                                     dict[str, Any] | None]:
+   374→        """Admission control before any routing/upstream contact.
+   375→
+   376→        Returns (ticket, None) when admitted, or (None, block) when a
+   377→        limiter refuses. Principal scope gates virtual-key principals only
+   378→        (the operator key is limiter-exempt by design, mirroring Stage 4
+   379→        budgets); global scope gates every principal.
+   380→        """
+   381→        now = time.monotonic() if now is None else now
+   382→        est = self.estimate_tokens(payload)
+   383→        with self._lock:
+   384→            admits: list[tuple[Limiter, str, int]] = []
+   385→            for limiter in self.limiters:
+   386→                if limiter.rule.scope == "pool":
+   387→                    continue  # pool door is per dispatch attempt
+   388→                if limiter.rule.scope == "principal" and is_admin:
+   389→                    continue
+   390→                identity = (principal_id
+   391→                            if limiter.rule.scope == "principal" else "global")
+   392→                weight = 1 if limiter.rule.dimension == "requests" else est
+   393→                verdict = limiter.check(identity, weight, now)
+   394→                if not verdict["allowed"]:
+   395→                    limiter.blocks += 1
+   396→                    return None, verdict
+   397→                admits.append((limiter, identity, weight))
+   398→            for limiter, identity, weight in admits:
+   399→                limiter.admit(identity, weight, now)
+   400→            self._stats.estimates_total += 1
+   401→            self._stats.estimated_tokens_total += est
+   402→        return AdmissionTicket(principal_id, est, now), None
+   403→
+   404→    # ── pool door: per pooled dispatch attempt ──────────────────────────
+   405→    def pool_gate(self, pool_name: str, payload: dict[str, Any],
+   406→                  now: float | None = None) -> dict[str, Any] | None:
+   407→        """Pool-scope ceilings at the pooled dispatch door.
+   408→
+   409→        None == attempt allowed (and admitted); a block dict means the
+   410→        caller must skip this attempt like an exhausted pool. The pool
+   411→        windows keep the prompt estimate (each upstream attempt genuinely
+   412→        consumed prompt tokens); only principal/global windows reconcile.
+   413→        """
+   414→        now = time.monotonic() if now is None else now
+   415→        est = self.estimate_tokens(payload)
+   416→        with self._lock:
+   417→            for limiter in self.limiters:
+   418→                if limiter.rule.scope != "pool":
+   419→                    continue
+   420→                weight = 1 if limiter.rule.dimension == "requests" else est
+   421→                verdict = limiter.check(pool_name, weight, now)
+   422→                if not verdict["allowed"]:
+   423→                    limiter.blocks += 1
+   424→                    return verdict
+   425→                limiter.admit(pool_name, weight, now)
+   426→        return None
+   427→
+   428→    # ── reconciliation ──────────────────────────────────────────────────
+   429→    def reconcile(self, ticket: AdmissionTicket,
+   430→                  usage: dict[str, Any] | None,
+   431→                  now: float | None = None) -> None:
+   432→        """Swap the estimate for the actual usage on token windows."""
+   433→        if ticket.status != "open" or usage is None:
+   434→            return
+   435→        now = time.monotonic() if now is None else now
+   436→        prompt = int(usage.get("prompt_tokens", 0) or 0)
+   437→        completion = int(usage.get("completion_tokens", 0) or 0)
+   438→        actual = int(usage.get("total_tokens", prompt + completion) or 0)
+   439→        if actual <= 0:
+   440→            return
+   441→        delta = actual - ticket.estimated_tokens
+   442→        with self._lock:
+   443→            for limiter in self.limiters:
+   444→                if limiter.rule.dimension != "tokens":
+   445→                    continue
+   446→                if limiter.rule.scope == "principal":
+   447→                    limiter.correct(ticket.principal_id, delta, now)
+   448→                elif limiter.rule.scope == "global":
+   449→                    limiter.correct("global", delta, now)
+   450→                # pool scope: estimates are kept (documented, conservative)
+   451→            ticket.status = "reconciled"
+   452→            ticket.actual_tokens = actual
+   453→            self._stats.reconciled_total += 1
+   454→            self._stats.actual_tokens_total += actual
+   455→            self._stats.drift_tokens_total += abs(delta)
+   456→
+   457→    def abandon(self, ticket: AdmissionTicket) -> None:
+   458→        """Request ended without usage (failed / interrupted / never routed)."""
+   459→        if ticket.status != "open":
+   460→            return
+   461→        ticket.status = "abandoned"
+   462→        with self._lock:
+   463→            self._stats.unreconciled_total += 1
+   464→
+   465→    # ── watchdog / pacer passthroughs ───────────────────────────────────
+   466→    @property
+   467→    def watchdog_statuses(self) -> frozenset[int]:
+   468→        return self.watchdog.statuses
+   469→
+   470→    def observe_upstream(self, status: int, model: str,
+   471→                         key_id: str | None) -> bool:
+   472→        return self.watchdog.observe(status, model, key_id)
+   473→
+   474→    def note_completion(self, has_usage: bool) -> None:
+   475→        self.watchdog.note_completion(has_usage)
+   476→
+   477→    def pace(self) -> float:
+   478→        """Pacer slot reservation; 0.0 when the pacer is off."""
+   479→        return self.pacer.acquire() if self.pacer is not None else 0.0
+   480→
+   481→    # ── reporting ───────────────────────────────────────────────────────
+   482→    def stats(self) -> dict[str, int]:
+   483→        """Flat counters for the metrics surface (guard = single source)."""
+   484→        with self._lock:
+   485→            s = self._stats
+   486→            out = {
+   487→                "cost_guard_estimates_total": s.estimates_total,
+   488→                "cost_guard_reconciled_total": s.reconciled_total,
+   489→                "cost_guard_unreconciled_total": s.unreconciled_total,
+   490→                "cost_guard_estimate_drift_tokens_total": s.drift_tokens_total,
+   491→            }
+   492→        out["cost_guard_blocks_total"] = sum(lm.blocks for lm in self.limiters)
+   493→        out["cost_guard_pace_waits_total"] = (
+   494→            self.pacer.waits_total if self.pacer is not None else 0)
+   495→        wd = self.watchdog
+   496→        out["cost_guard_watchdog_events_total"] = wd.events_total
+   497→        out["cost_guard_completions_total"] = wd.completions_total
+   498→        out["cost_guard_usage_missing_total"] = wd.usage_missing_total
+   499→        return out
+   500→
+   501→    def describe(self, *, ledger_enabled: bool,
+   502→                 ledger_appends: int) -> dict[str, Any]:
+   503→        """Full admin snapshot (config + counters + in-window loads)."""
+   504→        now = time.monotonic()
+   505→        with self._lock:
+   506→            s = self._stats
+   507→            stats_snapshot = {
+   508→                "estimates_total": s.estimates_total,
+   509→                "estimated_tokens_total": s.estimated_tokens_total,
+   510→                "reconciled_total": s.reconciled_total,
+   511→                "actual_tokens_total": s.actual_tokens_total,
+   512→                "unreconciled_total": s.unreconciled_total,
+   513→                "drift_tokens_total": s.drift_tokens_total,
+   514→            }
+   515→            limiters = [
+   516→                {
+   517→                    "name": lm.rule.name,
+   518→                    "scope": lm.rule.scope,
+   519→                    "dimension": lm.rule.dimension,
+   520→                    "limit": lm.rule.limit,
+   521→                    "window_seconds": lm.rule.window_seconds,
+   522→                    "admits": lm.admits,
+   523→                    "blocks": lm.blocks,
+   524→                    "identities": lm.identities(now),
+   525→                }
+   526→                for lm in self.limiters
+   527→            ]
+   528→        return {
+   529→            "enabled": True,
+   530→            "estimate_chars_per_token": self.chars_per_token,
+   531→            "limiters": limiters,
+   532→            "pacer": (self.pacer.describe() if self.pacer is not None
+   533→                      else {"enabled": False}),
+   534→            "watchdog": self.watchdog.report(
+   535→                ledger_enabled=ledger_enabled, ledger_appends=ledger_appends),
+   536→            "reconciliation": stats_snapshot,
+   537→        }
+   538→
+   539→
+   540→# ── Config validation + construction (fail-closed) ──────────────────────────
+   541→
+   542→def _num(value: Any, label: str, *, minimum: float = 0.0,
+   543→         exclusive: bool = False) -> float:
+   544→    if isinstance(value, bool) or not isinstance(value, (int, float)):
+   545→        raise CostGuardError(f"cost_guard.{label} must be a number, got {value!r}")
+   546→    if exclusive and value <= minimum:
+   547→        raise CostGuardError(f"cost_guard.{label} must be > {minimum}, got {value!r}")
+   548→    if not exclusive and value < minimum:
+   549→        raise CostGuardError(f"cost_guard.{label} must be >= {minimum}, got {value!r}")
+   550→    return float(value)
+   551→
+   552→
+   553→def build_cost_guard(cfg: dict[str, Any]) -> CostGuard | None:
+   554→    """Build from ``cfg["cost_guard"]``. Missing/empty/disabled → None."""
+   555→    section = cfg.get("cost_guard")
+   556→    if section is None:
+   557→        return None
+   558→    if not isinstance(section, dict):
+   559→        raise CostGuardError("cost_guard section must be a mapping")
+   560→    if not bool(section.get("enabled", True)):
+   561→        return None
+   562→
+   563→    guard = CostGuard()
+   564→
+   565→    cpt = section.get("estimate_chars_per_token", DEFAULT_CHARS_PER_TOKEN)
+   566→    guard.chars_per_token = _num(
+   567→        cpt, "estimate_chars_per_token", minimum=0, exclusive=True)
+   568→
+   569→    # Limiters
+   570→    raw_limiters = section.get("limiters", [])
+   571→    if not isinstance(raw_limiters, list):
+   572→        raise CostGuardError("cost_guard.limiters must be a list")
+   573→    seen_names: set[str] = set()
+   574→    for i, raw in enumerate(raw_limiters):
+   575→        if not isinstance(raw, dict):
+   576→            raise CostGuardError(f"cost_guard.limiters[{i}] must be a mapping")
+   577→        name = raw.get("name")
+   578→        if not isinstance(name, str) or not name.strip():
+   579→            raise CostGuardError(f"cost_guard.limiters[{i}].name must be a "
+   580→                                 f"non-empty string")
+   581→        if name in seen_names:
+   582→            raise CostGuardError(f"cost_guard limiter name duplicated: {name!r}")
+   583→        seen_names.add(name)
+   584→        scope = raw.get("scope")
+   585→        if scope not in SCOPES:
+   586→            raise CostGuardError(
+   587→                f"cost_guard.limiters[{i}].scope must be one of "
+   588→                f"{list(SCOPES)}, got {scope!r}")
+   589→        has_requests = "requests" in raw
+   590→        has_tokens = "tokens" in raw
+   591→        if has_requests == has_tokens:  # both or neither
+   592→            raise CostGuardError(
+   593→                f"cost_guard.limiters[{i}] ({name!r}) must set exactly one "
+   594→                f"of 'requests' or 'tokens'")
+   595→        if has_requests:
+   596→            dimension = "requests"
+   597→            limit = _num(raw["requests"], f"limiters[{i}].requests",
+   598→                         minimum=1, exclusive=False)
+   599→            if limit != int(limit):
+   600→                raise CostGuardError(
+   601→                    f"cost_guard.limiters[{i}].requests must be an integer")
+   602→        else:
+   603→            dimension = "tokens"
+   604→            limit = _num(raw["tokens"], f"limiters[{i}].tokens",
+   605→                         minimum=1, exclusive=False)
+   606→            if limit != int(limit):
+   607→                raise CostGuardError(
+   608→                    f"cost_guard.limiters[{i}].tokens must be an integer")
+   609→        window = _num(raw.get("window_seconds"),
+   610→                      f"limiters[{i}].window_seconds", minimum=0, exclusive=True)
+   611→        guard.limiters.append(Limiter(LimiterRule(
+   612→            name=name, scope=scope, dimension=dimension,
+   613→            limit=int(limit), window_seconds=window)))
+   614→
+   615→    # Pacer (absent sub-section = off)
+   616→    raw_pacer = section.get("pacer")
+   617→    if raw_pacer is not None:
+   618→        if not isinstance(raw_pacer, dict):
+   619→            raise CostGuardError("cost_guard.pacer must be a mapping")
+   620→        rate = _num(raw_pacer.get("requests_per_second"),
+   621→                    "pacer.requests_per_second", minimum=0, exclusive=True)
+   622→        burst = _num(raw_pacer.get("max_burst"), "pacer.max_burst",
+   623→                     minimum=1, exclusive=False)
+   624→        if burst != int(burst):
+   625→            raise CostGuardError("cost_guard.pacer.max_burst must be an integer")
+   626→        guard.pacer = Pacer(rate, int(burst))
+   627→
+   628→    # Watchdog (absent = default statuses; empty list rejected)
+   629→    raw_wd = section.get("watchdog")
+   630→    if raw_wd is None:
+   631→        statuses: tuple[int, ...] = DEFAULT_WATCHDOG_STATUSES
+   632→    else:
+   633→        if not isinstance(raw_wd, dict):
+   634→            raise CostGuardError("cost_guard.watchdog must be a mapping")
+   635→        raw_statuses = raw_wd.get("statuses", list(DEFAULT_WATCHDOG_STATUSES))
+   636→        if not isinstance(raw_statuses, list) or not raw_statuses:
+   637→            raise CostGuardError(
+   638→                "cost_guard.watchdog.statuses must be a non-empty list")
+   639→        parsed: list[int] = []
+   640→        for s in raw_statuses:
+   641→            if isinstance(s, bool) or not isinstance(s, int) \
+   642→                    or not 400 <= s <= 599:
+   643→                raise CostGuardError(
+   644→                    f"cost_guard.watchdog.statuses entries must be HTTP "
+   645→                    f"status ints in 400..599, got {s!r}")
+   646→            parsed.append(s)
+   647→        statuses = tuple(parsed)
+   648→    guard.watchdog = BillingWatchdog(statuses)
+   649→    return guard
+   650→
