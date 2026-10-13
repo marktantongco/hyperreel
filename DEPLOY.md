@@ -111,10 +111,61 @@ replaced by the HYPERREEL front page.
 
 ---
 
+## 4. The gateway (hermes-router) on Vercel — the import crash, fixed
+
+Importing the gateway repo into Vercel crashes at startup with
+`Config not found: /var/task/router_config.yaml` (then a downstream
+`ImportError: cannot import name 'vc_handler'` — noise; it vanishes once
+startup succeeds). Cause: `router_config.yaml` is **gitignored by design**
+(user-specific endpoints/keys), and `/var/task` is read-only, so the old
+`load_config()` had no way to find a config.
+
+The fix (gateway Stage 9, in `gateway/base`): `load_config()` now resolves
+`HERMES_ROUTER_CONFIG_YAML` (inline YAML env var) → `HERMES_ROUTER_CONFIG`
+(path) → bundled file. The full recipe — env-var table, `/tmp` state paths
+(`LEDGER_DB`, `TRACE_LOG_DIR`), serverless caveats (per-instance state,
+ephemeral SQLite, classifier reachability) — is in
+**`gateway/base/docs/DEPLOY_VERCEL.md`**, and `gateway/base/README.md` has
+the short version under Docker Deployment → Serverless.
+
+Fastest manual path: Vercel project → Settings → Environment Variables →
+add `HERMES_ROUTER_CONFIG_YAML` (paste your `router_config.yaml` with file
+paths rewritten to `/tmp/...`), `LEDGER_DB=/tmp/ledger.sqlite3`,
+`TRACE_LOG_DIR=/tmp/traces`, plus each provider key the config references.
+Redeploy; the log line `Config: HERMES_ROUTER_CONFIG_YAML (inline, N bytes)`
+confirms the fix engaged.
+
+---
+
+## 5. One-command deploy (fresh tokens only, never pasted in chat)
+
+`scripts/deploy_all.sh` runs every lane above in order — GitHub Pages +
+wiki (needs `GITHUB_TOKEN`), Vercel site + optional gateway (needs
+`VERCEL_TOKEN`). Pass tokens as environment variables; nothing is written
+to disk or committed:
+
+```bash
+GITHUB_TOKEN=ghp_fresh_from_settings \
+VERCEL_TOKEN=vcf_fresh_from_dashboard \
+OWNER=marktantongco REPO=hyperreel \
+bash scripts/deploy_all.sh            # add  --with-gateway  to also deploy hermes-router
+```
+
+Create fresh tokens at: GitHub → Settings → Developer settings →
+Fine-grained tokens (Contents, Pages, Actions, Workflows: read/write on the
+repo); Vercel → Account Settings → Tokens. Tokens pasted into a chat are
+treated as burned — generate, paste into your own terminal, revoke when
+done.
+
+---
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| Vercel: `Config not found: /var/task/router_config.yaml` + `ImportError: vc_handler` | gateway imported without env config (gitignored `router_config.yaml`); the ImportError is downstream noise | §4 above — set `HERMES_ROUTER_CONFIG_YAML` + `/tmp` state paths; see `gateway/base/docs/DEPLOY_VERCEL.md` |
+| GitHub API `401 Bad credentials` | token expired / revoked / truncated in transit | generate a fresh fine-grained PAT; never re-paste an old one — 401 means it is already dead |
+| Vercel API `invalidToken: Not authorized` | token revoked or truncated | generate a fresh token in Account Settings → Tokens |
 | Blank page / 404 assets on Pages | base path mismatch | check repo name vs `scripts/build-static.sh` arg in the workflow log — it's derived automatically; re-run the workflow |
 | 405 on RENDER MY CUT (Pages) | expected — no POST on static hosts | nothing to fix; the static lane takes over, see the pipeline log |
 | "RENDER DESK OFFLINE — STATIC LANE" in the log | the site is on the static lane | by design on Pages; use the Vercel deployment for the ledger |
