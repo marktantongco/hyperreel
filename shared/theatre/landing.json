@@ -1,0 +1,194 @@
+{
+  "_notes": [
+    "HYPERREEL choreography — the single source of truth for BOTH renderers.",
+    "Landing: GSAP ScrollTrigger maps document scroll to progress 0..1 -> frame = progress * landing.scrollFrames -> camera/hero/particle tracks below.",
+    "Video: each scene maps its own progress 0..1 -> frame = progress * scene.durationInFrames -> scene rig tracks below.",
+    "Every track is an array of keys: { frame, value, ease } where ease is a GSAP ease name applied WHILE APPROACHING that key ('none' = linear).",
+    "TUNING GUIDE: camera keys move the lens, hero keys move the torus-knot rig, particles control depth atmosphere, hue steers the shader accent (0=acid, 2=pink).",
+    "All values are deterministic. No clocks. Frame N renders identically in both renderers."
+  ],
+  "project": "HYPERREEL",
+  "version": 3,
+  "palette": {
+    "bg": "#0a0a0e",
+    "panel": "#131318",
+    "ink": "#f4f4ef",
+    "dim": "#8a8a93",
+    "acid": "#c8ff2e",
+    "violet": "#9d7bff",
+    "pink": "#ff4d8d",
+    "line": "rgba(244,244,239,0.14)"
+  },
+  "landing": {
+    "scrollFrames": 1440,
+    "camera": {
+      "track": [
+        { "frame": 0, "value": { "pos": [0, 0.15, 9.6], "look": [0, 0, 0], "fov": 42 }, "ease": "none" },
+        { "frame": 120, "value": { "pos": [0.8, 0.3, 8.7], "look": [0, 0, 0], "fov": 42 }, "ease": "power1.inOut" },
+        { "frame": 225, "value": { "pos": [1.6, 0.5, 7.8], "look": [0, 0, 0], "fov": 42 }, "ease": "power2.inOut" },
+        { "frame": 300, "value": { "pos": [-1.4, 0.9, 8.6], "look": [0, 0.1, 0], "fov": 43 }, "ease": "power2.inOut" },
+        { "frame": 520, "value": { "pos": [0, 2.2, 12.4], "look": [0, 0.15, 0], "fov": 48 }, "ease": "power3.inOut" },
+        { "frame": 820, "value": { "pos": [1.7, -0.65, 8.1], "look": [0, -0.2, 0], "fov": 44 }, "ease": "power3.inOut" },
+        { "frame": 1110, "value": { "pos": [0, 0.05, 7.5], "look": [0, 0, 0], "fov": 40 }, "ease": "power2.inOut" },
+        { "frame": 1340, "value": { "pos": [-0.6, 0.25, 7.6], "look": [0, 0, 0], "fov": 42 }, "ease": "power2.inOut" },
+        { "frame": 1440, "value": { "pos": [0, 0.1, 8.8], "look": [0, 0, 0], "fov": 42 }, "ease": "power2.inOut" }
+      ]
+    },
+    "hero": {
+      "track": [
+        { "frame": 0, "value": { "rotation": [0.15, 0.35, 0], "scale": 1.0, "wireMix": 0.85, "pulse": 0.2, "hue": 0.0 }, "ease": "none" },
+        { "frame": 225, "value": { "rotation": [1.2, 1.85, 0.3], "scale": 1.12, "wireMix": 0.55, "pulse": 0.35, "hue": 0.35 }, "ease": "power2.inOut" },
+        { "frame": 300, "value": { "rotation": [1.8, 2.6, -0.2], "scale": 0.98, "wireMix": 0.45, "pulse": 0.4, "hue": 0.5 }, "ease": "power2.inOut" },
+        { "frame": 520, "value": { "rotation": [3.4, 4.4, 0.5], "scale": 0.74, "wireMix": 0.3, "pulse": 0.5, "hue": 0.9 }, "ease": "power3.inOut" },
+        { "frame": 820, "value": { "rotation": [5.2, 6.3, -0.6], "scale": 1.05, "wireMix": 0.5, "pulse": 0.6, "hue": 0.7 }, "ease": "power3.inOut" },
+        { "frame": 1110, "value": { "rotation": [6.8, 8.0, 0.2], "scale": 0.78, "wireMix": 0.7, "pulse": 0.75, "hue": 1.4 }, "ease": "power2.inOut" },
+        { "frame": 1340, "value": { "rotation": [7.6, 9.0, -0.3], "scale": 0.95, "wireMix": 0.6, "pulse": 0.5, "hue": 1.0 }, "ease": "power2.inOut" },
+        { "frame": 1440, "value": { "rotation": [8.4, 10.2, 0.4], "scale": 1.0, "wireMix": 0.85, "pulse": 0.3, "hue": 0.7 }, "ease": "power2.inOut" }
+      ]
+    },
+    "particles": {
+      "count": 850,
+      "spread": 24,
+      "size": 0.035,
+      "seed": "hyperreel-field-v3",
+      "spinTurns": 0.6,
+      "track": [
+        { "frame": 0, "value": { "opacity": 0.5, "spreadScale": 1.0 }, "ease": "none" },
+        { "frame": 225, "value": { "opacity": 0.65, "spreadScale": 1.05 }, "ease": "power2.inOut" },
+        { "frame": 520, "value": { "opacity": 0.85, "spreadScale": 1.42 }, "ease": "power3.inOut" },
+        { "frame": 820, "value": { "opacity": 0.6, "spreadScale": 1.15 }, "ease": "power2.inOut" },
+        { "frame": 1110, "value": { "opacity": 0.3, "spreadScale": 0.85 }, "ease": "power2.inOut" },
+        { "frame": 1440, "value": { "opacity": 0.5, "spreadScale": 1.0 }, "ease": "power2.inOut" }
+      ]
+    }
+  },
+  "video": {
+    "fps": 30,
+    "width": 1920,
+    "height": 1080,
+    "scenes": [
+      { "id": "intro", "label": "OPENING TITLES", "durationInFrames": 84 },
+      { "id": "name", "label": "A FILM BY", "durationInFrames": 90 },
+      { "id": "kinetic", "label": "THE MESSAGE", "durationInFrames": 96 },
+      { "id": "outro", "label": "END CARD", "durationInFrames": 78 }
+    ],
+    "introRig": {
+      "track": [
+        { "frame": 0, "value": { "rotation": [0.4, -2.8, 0], "scale": 0.32, "wireMix": 1.0, "pulse": 0.0, "hue": 0.0 }, "ease": "none" },
+        { "frame": 46, "value": { "rotation": [0.3, -0.9, 0.1], "scale": 0.78, "wireMix": 0.55, "pulse": 0.45, "hue": 0.08 }, "ease": "power3.out" },
+        { "frame": 84, "value": { "rotation": [0.15, 0.55, 0], "scale": 1.0, "wireMix": 0.16, "pulse": 0.8, "hue": 0.15 }, "ease": "power2.inOut" }
+      ]
+    },
+    "introCamera": {
+      "track": [
+        { "frame": 0, "value": { "pos": [0, 0.5, 11.5], "look": [0, 0, 0], "fov": 42 }, "ease": "none" },
+        { "frame": 84, "value": { "pos": [0, 0.1, 7.3], "look": [0, 0, 0], "fov": 42 }, "ease": "power2.inOut" }
+      ]
+    },
+    "nameRig": {
+      "track": [
+        { "frame": 0, "value": { "rotation": [0.2, 0.4, 0], "scale": 0.5, "wireMix": 0.9, "pulse": 0.2, "hue": 0.6 }, "ease": "none" },
+        { "frame": 90, "value": { "rotation": [0.35, 1.15, 0.15], "scale": 0.58, "wireMix": 0.85, "pulse": 0.3, "hue": 0.75 }, "ease": "power1.inOut" }
+      ]
+    },
+    "nameCamera": {
+      "track": [
+        { "frame": 0, "value": { "pos": [0.35, 0.05, 10.2], "look": [0, 0, 0], "fov": 42 }, "ease": "none" },
+        { "frame": 90, "value": { "pos": [0, 0, 9.1], "look": [0, 0, 0], "fov": 42 }, "ease": "power1.inOut" }
+      ]
+    },
+    "kinetic": {
+      "framesPerLine": 12,
+      "lines": ["MOTION IS", "THE MESSAGE", "MADE AT", "SIXTY FPS", "NO CUTS.", "ALL CUTS.", "{NAME}", "WAS HERE"],
+      "bgCycle": ["bg", "acid", "violet", "pink", "bg", "acid", "pink", "bg"],
+      "inkCycle": ["ink", "bg", "bg", "bg", "acid", "bg", "ink", "acid"]
+    },
+    "intro": {
+      "wordmark": "HYPERREEL",
+      "presents": "MOTION STUDIO PRESENTS",
+      "letterStart": 10,
+      "letterStagger": 2
+    },
+    "name": {
+      "byline": "A FILM BY",
+      "note": "SHOT ENTIRELY IN YOUR BROWSER",
+      "letterStagger": 3,
+      "letterStart": 14
+    },
+    "outro": {
+      "directed": "DIRECTED BY",
+      "brand": "HYPERREEL",
+      "meta": "MOTION STUDIO — EST. 2025",
+      "cta": "SCROLL. DIRECT. REPEAT."
+    }
+  },
+  "copy": {
+    "nav": {
+      "brand": "HYPERREEL®",
+      "links": [
+        { "label": "WORK", "href": "#work" },
+        { "label": "STUDIO", "href": "#studio" },
+        { "label": "RENDER", "href": "#render" }
+      ],
+      "cta": "RENDER MY CUT"
+    },
+    "hero": {
+      "eyebrow": "MOTION STUDIO — EST. 2025",
+      "lines": ["PIXELS", "THAT", "MISBEHAVE"],
+      "tagline": "A motion studio for the chronically online. We engineer the three seconds that stop a thumb.",
+      "cta": "RENDER YOUR CUT",
+      "scrollHint": "SCROLL TO DIRECT"
+    },
+    "marquee": [
+      "MOTION IS THE MESSAGE",
+      "60FPS OR NOTHING",
+      "SCROLL-STOPS SINCE 2025",
+      "RENDERED LIVE, NEVER STATIC",
+      "THE FEED IS A CINEMA"
+    ],
+    "manifesto": {
+      "eyebrow": "MANIFESTO — 001",
+      "lines": ["The feed is a cinema now.", "Attention is the only currency left.", "We make the three seconds", "that stop a thumb."],
+      "outro": "Everything you just scrolled past was a film. Somebody directed it. Might as well be you."
+    },
+    "work": {
+      "eyebrow": "SELECTED WORK — 002",
+      "title": "CUTS WE SHIPPED",
+      "projects": [
+        { "index": "01", "title": "NEON DREAMS", "client": "NETFLIX", "kind": "TITLE SEQUENCE", "year": "2026", "tags": ["TYPE", "3D", "FILM"], "hue": 0.15 },
+        { "index": "02", "title": "GLITCH KIDS", "client": "ADIDAS", "kind": "CAMPAIGN", "year": "2025", "tags": ["MOTION", "AR", "SOCIAL"], "hue": 1.7 },
+        { "index": "03", "title": "SYNTH SURGE", "client": "RIOT GAMES", "kind": "LAUNCH FILM", "year": "2025", "tags": ["3D", "FX", "SOUND"], "hue": 0.9 },
+        { "index": "04", "title": "DOPAMINE LOOP", "client": "SPOTIFY", "kind": "WRAPPED FILM", "year": "2026", "tags": ["KINETIC", "BRAND", "CUT"], "hue": 1.95 }
+      ]
+    },
+    "studio": {
+      "eyebrow": "THE STUDIO — 003",
+      "title": "HOW WE MOVE",
+      "steps": [
+        { "n": "01", "title": "LISTEN", "body": "We stalk the feed so you don't have to. Trend telemetry, reference archaeology, taste profiling." },
+        { "n": "02", "title": "SKETCH", "body": "Storyboards at the speed of a meme cycle. If it can't be drawn in one sitting, it can't be shipped." },
+        { "n": "03", "title": "ANIMATE", "body": "Keyframes with a body count. Curves get bent, pixels get bruised, easing gets personal." },
+        { "n": "04", "title": "SHIP", "body": "Sixty frames a second, every platform, no compromises. The cut goes live before it goes stale." }
+      ],
+      "stats": [
+        { "value": 60, "unit": "FPS", "label": "ALWAYS. NO COMPROMISES." },
+        { "value": 0, "unit": "TEMPLATES", "label": "EVERY FRAME IS BORN, NOT BORROWED." },
+        { "value": 312, "unit": "CUTS", "label": "SHIPPED SINCE 2025." }
+      ]
+    },
+    "render": {
+      "eyebrow": "OPEN STUDIO — 004",
+      "title": "DIRECT YOUR OWN CUT",
+      "sub": "Type your name. Our engine choreographs a film around it — live, in your browser, at sixty frames a second.",
+      "inputPlaceholder": "TYPE YOUR NAME",
+      "button": "RENDER MY CUT",
+      "hint": "24 characters max. No account. No upload. Just frames."
+    },
+    "footer": {
+      "tagline": "MOTION STUDIO — EVERYWHERE & NOWHERE",
+      "social": "@HYPERREEL.STUDIO",
+      "rights": "© 2026 HYPERREEL. ALL FRAMES RESERVED.",
+      "signoff": "BUILT AT 60FPS"
+    }
+  }
+}

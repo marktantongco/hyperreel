@@ -254,3 +254,27 @@ Stage Summary:
 - Stage 8 exit gate: PASS on all row-8 criteria — all suites green (ruff/mypy/bandit/pip-audit/pytest 491+4), the three dossier failure drills + load + compressed soak test-pinned, the 24h soak + manual drills documented as operator procedures with a validated driver, documentation frozen and pinned as tests, risk register re-scored in RELEASE.md, release tagged v1.0.0
 - The load gate earned its keep: found and fixed a genuine billing-completeness defect (stream cost records lost on client disconnect at [DONE], ~3% under sustained concurrency) with zero golden-surface drift
 - v1 plan (D2 scope) COMPLETE through Stage 8 — the release is tagged; the only open item is the owner-deferred root LICENSE decision (Stage 0), recorded in RELEASE.md §6
+
+---
+Task ID: 15
+Agent: Super Z (main agent)
+Task: HYPERREEL — build the full 3D motion-studio site (MASTER BUILD PROMPT), then run the requested QA pass: open preview, scroll, type a name, hit "Render my cut", tune choreography in landing.json, adjust copy/design
+
+Work Log:
+- Carried context: prior session ended right after the HYPERREEL master build prompt was pasted — no code existed on disk. Built the entire site this session from the spec summary (zero-overlap doctrine, one-choreography/two-renderers, PlaybackProvider, custom chrome, landing.json art-direction file).
+- Init fullstack env; installed three / @react-three/fiber / drei / gsap / remotion / @remotion/player / @remotion/three / fontsource variable fonts (Space Grotesk + JetBrains Mono).
+- Authored /shared/theatre/landing.json (choreography source of truth: palette, landing camera/hero/particle tracks, video scene timings + rig tracks, all site + video copy) + typed loader (src/shared/choreography.ts) + pure drivers (src/drivers: GSAP parseEase keyframe sampling, progress getters).
+- Shared 3D rig (src/shared/three/HeroRig.tsx): torus knot with custom iridescent fresnel shader, wireframe pass, 850-particle field built from Remotion seeded random; camera driver; poses applied ONLY inside useFrame (pure functions of progress — no clocks, no Math.random, no per-frame state).
+- Video layer (src/video, zero framer-motion — enforced by `bun run check:doctrine`): HyperReelCut composition (348F @30fps, 4 scenes: OPENING TITLES / A FILM BY {NAME} / THE MESSAGE hard-cut kinetic type / END CARD), deterministic grain + letterbox + timecode overlays.
+- Web layer (src/web): PlaybackProvider (PlayerRef events: frameupdate/play/pause/ended) + custom PlayerChrome (play/pause, draggable chapter-segmented scrubber with hover timecode + keyboard, chapter jumps, volume popup, CUT COMPLETE overlay) + RenderStudio (name form -> POST /api/render -> real cut-sheet-driven pipeline log -> autoplay Player + CUT SHEET download / NEW CUT).
+- Landing (src/web/LandingExperience): GSAP ScrollTrigger master maps scroll->progressRef (canvas reads live in useFrame), hero load timeline, section reveals, acid marquee + violet reverse marquee, work grid with deterministic hue-gradient plates, GSAP count-up stats, live SCROLL % chip (direct DOM write), grain/scanline/vignette overlay, Nav + Footer.
+- API: POST /api/render (zod validation, sanitize, FNV-1a renderId/checksum, Prisma RenderCut ledger, cut sheet) + GET stats; prisma schema pushed (SQLite).
+- Lint/React-Compiler friction resolved properly: refactored rig API from progressRef-mutation-during-render to getProgress closures applied in useFrame; disabled react-hooks/immutability with documented reason (r3f imperative pattern); legacy dirs excluded from eslint.
+- Browser QA (agent-browser + VLM screenshot analysis): hero, scroll choreography (rig transforms per section verified across 6 scroll points), work/studio/render sections, full render flow (typed "KAI", hit RENDER MY CUT, pipeline 29%->100%, autoplay, name scene, kinetic color flips, chapter jump to END CARD, REPLAY, ended overlay), mobile 390px (hero/form/footer OK).
+- REAL BUG FOUND BY BROWSER QA: ReferenceError sampleCameraPoseAt (typo in buildSceneSamplers — function is sampleCameraAt) crashed only the video-scene camera; fixed and re-verified 0 page errors.
+- Tuning pass (per user ask): landing.json — added mid-hero camera beat f120, softened manifesto swing x -2.2->-1.4, work shot wider/higher (z 11.5->12.4, y 2.6->2.2), gentler studio dive, render-section camera z 6.6->7.5 + rig scale 0.85->0.78 + particles 0.3/0.85 (calmer form backdrop), studio hue 0.55->0.7, work particle spread 1.42; copy — manifesto outro now ends "Might as well be you." (ties into RENDER), 'you' added to acid accents; design — player overlay fonts 17->22 for legibility, stat count-up 1.5s->1.1s, live SCROLL % readout chip. Re-verified: rig now a centered wide-shot behind the work grid, form readable, chip reads 000/064/096%, 0 errors, ledger count 5.
+
+Stage Summary:
+- Deliverable: runnable HYPERREEL site at / (dev server port 3000), preview link https://preview-d16f1b5b.space-z.ai/
+- Gates: eslint 0 errors · check:doctrine PASS (no framer-motion outside /src/web) · agent-browser end-to-end verified (scroll, name render, chapter jumps, replay, ended overlay, mobile) · 0 page errors · API+DB verified (5 cuts in ledger)
+- The choreography tuning surface works as designed: all motion changes landed by editing shared/theatre/landing.json alone (camera/hero/particle tracks + copy)

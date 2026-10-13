@@ -1,0 +1,98 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* ---------------------------------------------------------------------------
+   HYPERREEL design system.
+   Palette mirrors /shared/theatre/landing.json -> palette (keep in sync —
+   the JSON is the choreography source of truth; these tokens style the DOM).
+--------------------------------------------------------------------------- */
+
+@theme {
+  --font-display: "Space Grotesk Variable", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
+
+  --color-bg: #0a0a0e;
+  --color-panel: #131318;
+  --color-ink: #f4f4ef;
+  --color-dim: #8a8a93;
+  --color-acid: #c8ff2e;
+  --color-violet: #9d7bff;
+  --color-pink: #ff4d8d;
+  --color-hr: rgba(244, 244, 239, 0.14);
+}
+
+/* keep shadcn-compatible basics so any ui/* import stays functional */
+:root {
+  --background: #0a0a0e;
+  --foreground: #f4f4ef;
+  --border: rgba(244, 244, 239, 0.14);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  overflow-x: hidden;
+}
+
+::selection {
+  background: #c8ff2e;
+  color: #0a0a0e;
+}
+
+/* giant outlined display type */
+.text-outline {
+  -webkit-text-stroke: 2px #f4f4ef;
+  color: transparent;
+}
+
+@media (max-width: 640px) {
+  .text-outline {
+    -webkit-text-stroke-width: 1.2px;
+  }
+}
+
+/* marquees */
+@keyframes hr-marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+.animate-hr-marquee {
+  animation: hr-marquee 22s linear infinite;
+}
+@keyframes hr-marquee-rev {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+.animate-hr-marquee-rev {
+  animation: hr-marquee-rev 26s linear infinite;
+}
+
+/* scrollbar — keep it studio */
+::-webkit-scrollbar {
+  width: 10px;
+}
+::-webkit-scrollbar-track {
+  background: #0a0a0e;
+}
+::-webkit-scrollbar-thumb {
+  background: #26262e;
+  border: 2px solid #0a0a0e;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #c8ff2e;
+}
+
+/* range input (volume) */
+input[type="range"] {
+  accent-color: #c8ff2e;
+  cursor: pointer;
+}

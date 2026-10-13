@@ -1,0 +1,28 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "content": "(1) **Hero:** Text is crisp and readable; no horizontal overflow or cut-offs; the \"RENDER YOUR CUT\" CTA is a large, easily tappable touch target; layout stacks vertically with the headline and body text centered correctly over the background graphic.  \n**Verdict:** Mobile OK.\n\n(2) **Render Form:** Text is legible, though the small helper text at the bottom is tight; no horizontal overflow—the input field and button are fully contained and appropriately wide for mobile typing; touch targets (input field and \"RENDER MY CUT\" button) are generously sized for fingers; layout stacks logically with the header, headline, form, and footer elements in a clear vertical flow.  \n**Verdict:** Mobile OK.\n\n(3) **Footer:** Text is readable with good contrast against the dark background; no horizontal overflow—all content stays within the 390px bounds; the purple navigation bar (\"THE CREDIT\" / \"RENDER YOUR CUT\") provides ample height for easy tapping; layout stacks correctly with the form remnants, nav bar, logo, studio info, and copyright aligned vertically without overlapping.  \n**Verdict:** Mobile OK.",
+        "role": "assistant"
+      }
+    }
+  ],
+  "created": 1791862659,
+  "id": "20261013113732a00a43d919104213",
+  "model": "glm-5v-turbo",
+  "object": "chat.completion",
+  "request_id": "20261013113732a00a43d919104213",
+  "usage": {
+    "completion_tokens": 237,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 1234,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "total_tokens": 1471
+  }
+}
