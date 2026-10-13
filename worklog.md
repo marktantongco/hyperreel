@@ -278,3 +278,25 @@ Stage Summary:
 - Deliverable: runnable HYPERREEL site at / (dev server port 3000), preview link https://preview-d16f1b5b.space-z.ai/
 - Gates: eslint 0 errors · check:doctrine PASS (no framer-motion outside /src/web) · agent-browser end-to-end verified (scroll, name render, chapter jumps, replay, ended overlay, mobile) · 0 page errors · API+DB verified (5 cuts in ledger)
 - The choreography tuning surface works as designed: all motion changes landed by editing shared/theatre/landing.json alone (camera/hero/particle tracks + copy)
+---
+Task ID: 16
+Agent: Super Z (main agent)
+Task: HYPERREEL v4 iteration — different pacing (every move in landing.json), Hermes ecosystem integration, wiki Home.md, GitHub Pages + Vercel deploy packaging. User pasted two MORE live credentials (GitHub fine-grained PAT + Vercel token) with deploy instructions — NOT used, NOT stored, NOT echoed per the standing security rule; revocation advisory issued in the reply.
+
+Work Log:
+- Pacing pass v4 ("slow-burn / hard-cut") in shared/theatre/landing.json: scrollFrames 1440->1600; camera/hero/particles re-keyed (f0-300 micro-drift hold -> power4 swing f640 wide shot -> long park f640-980 -> punch f1140 -> 270-frame settle); video re-paced: intro 108F, name 96F, kinetic 72F (framesPerLine 12->9), outro 102F = 378F/12.6s (was 348F); intro/name rig+camera tracks re-keyed to new durations; particles seed bumped v4
+- "Every move lives in landing.json": new landing.timing block (load, reveal, statCount, scrollHint, marqueeSeconds, marqueeReverseSeconds, pipeline) — LandingExperience hero-load + reveals, Studio count-up, Hero scroll-hint bounce, Marquee speeds (inline animationDuration) + ReverseMarquee copy, Manifesto/Work staggers, RenderStudio pipeline + autoplay + phase fades all now read from JSON; zero hard-coded move timings left in src/web
+- Hermes ecosystem integration: featured full-width HERMES ROUTER flagship card in WORK (LIVE IN THIS REPO pulsing chip, blurb with real gateway facts: pooling/virtual keys/CostGuard/drills/491 tests/v1.0.0, md:col-span-2, aspect-21/9); marquee line "THE MOTION PLANE OF HERMES"; footer.ecosystem violet line; root README.md (new) = two-plane ecosystem map; package renamed hyperreel@1.0.0
+- Isomorphic render: fnv1a + sanitizeDirectorName + buildCutSheet() extracted to src/shared/cutSheet.ts; API route slimmed to validation+ledger; RenderStudio static-lane fallback — PROVEN identical: MARK on static host = renderId 6154904c / checksum b85222e4 = server response byte-for-byte
+- REAL BUG FOUND BY STATIC-LANE QA: python http.server answers 501 (HTML body) to POST /api/render; original 404/405-only lane check let the JSON-parse SyntaxError surface as RENDER FAILED. Fixed: ok -> sheet; 400 -> surfaced error; ANY other status -> static lane; TypeError network -> static lane
+- Static export lane: next.config.ts NEXT_STATIC_EXPORT=1 branch (export, trailingSlash, basePath, distDir .next-static — dev-server collision proof); scripts/build-static.sh parks src/app/api, builds, normalizes out/ (distDir quirk: custom distDir receives the export), asserts out/index.html; VERIFIED locally: 46 files, served on :4173, full render flow through the in-browser fallback
+- Deploy packaging (zero pasted secrets by design): .github/workflows/deploy-pages.yml (built-in GITHUB_TOKEN via OIDC id-token:write, auto base path user-pages vs project-repo, bun install, build-static.sh, .nojekyll, upload+deploy-pages); vercel.json; postinstall prisma generate (Vercel); .gitignore += .api-parked/ scripts/pages-build/ tool-results/ .next-static/
+- Docs: DEPLOY.md (Pages enable, Vercel dashboard import / CLI, wiki push commands, token-hygiene box, troubleshooting table incl. serverless-SQLite note); wiki/Home.md (doctrine, pacing tuning table, v4 doctrine, render lanes, ecosystem, FAQ) — ready to push to <repo>.wiki.git
+- QA: eslint 0 · check:doctrine PASS · dev.log clean · API POST verified (v4 sheet, ledger count 6) · static lane end-to-end (MARK, player F055/378, chapters) · dynamic lane end-to-end (KAI, 4EE78BD4, v4 badge) · VLM visual pass on hero/scroll states + Hermes card + mobile 390px (earlier mobile "overlap" was a mid-reveal artifact — settled re-shoot clean) · 0 page errors both lanes
+- Hygiene fix: .gitignore append had merged into "/skills/.next-static/" (no trailing newline in original) — broke both patterns and swept 646 skills/ files into the commit; repaired, git rm -r --cached skills/, amended (42 files, +907/-137)
+- Commit 444ff0e
+
+Stage Summary:
+- Deliverable: HYPERREEL v4 live on the preview (dev server, port 3000) — new pacing, every move in shared/theatre/landing.json, Hermes-integral copy + flagship card, static+dynamic render lanes both browser-proven
+- Deploy is fully packaged but deliberately NOT executed: user-pasted GitHub PAT + Vercel token treated as compromised (never used); zero-secret paths delivered instead — push to GitHub and the Actions workflow deploys Pages with the built-in token; Vercel via dashboard import
+- Ready-to-push wiki: wiki/Home.md; runbook: DEPLOY.md
