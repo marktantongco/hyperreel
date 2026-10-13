@@ -50,5 +50,13 @@ test
 prompt
 
 server.log
+# static export lane scratch
+.api-parked/
+scripts/pages-build/
+
+# session artifacts
+tool-results/
+
 # Skills directory
 /skills/
+.next-static/

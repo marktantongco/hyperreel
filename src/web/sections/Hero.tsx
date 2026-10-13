@@ -11,6 +11,7 @@ import { choreography } from '@/shared/choreography';
 
 export function Hero() {
   const hero = choreography.copy.hero;
+  const bounce = choreography.landing.timing.scrollHint.bounceSeconds;
 
   return (
     <section id="top" className="relative flex min-h-svh flex-col justify-center px-5 pt-24 sm:px-8">
@@ -66,7 +67,7 @@ export function Hero() {
         </span>
         <motion.span
           animate={{ y: [0, 7, 0] }}
-          transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
+          transition={{ duration: bounce, repeat: Infinity, ease: 'easeInOut' }}
           className="text-acid"
         >
           <ArrowDown className="h-4 w-4" />

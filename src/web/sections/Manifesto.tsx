@@ -29,6 +29,7 @@ function accentify(line: string): ReactNode {
 
 export function Manifesto() {
   const m = choreography.copy.manifesto;
+  const stagger = choreography.landing.timing.reveal.lineStagger;
   const indents = ['', 'sm:pl-[9vw]', 'sm:pl-[18vw]', 'sm:pl-[27vw]'];
 
   return (
@@ -41,7 +42,7 @@ export function Manifesto() {
           <p
             key={line}
             data-reveal
-            data-reveal-delay={String(i * 0.08)}
+            data-reveal-delay={String(i * stagger)}
             className={`font-display text-[clamp(1.75rem,4.6vw,3.75rem)] font-bold leading-[1.05] tracking-tight ${indents[i] ?? ''}`}
           >
             {accentify(line)}

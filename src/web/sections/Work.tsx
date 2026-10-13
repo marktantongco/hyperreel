@@ -26,16 +26,19 @@ function hueColor(hue: number): string {
 
 function ProjectCard({ project, i }: { project: Project; i: number }) {
   const accent = hueColor(project.hue);
+  const featured = project.featured === true;
   return (
     <motion.article
       data-reveal
-      data-reveal-delay={String((i % 2) * 0.08)}
+      data-reveal-delay={String((i % 2) * choreography.landing.timing.reveal.cardStagger)}
       whileHover={{ y: -6 }}
       transition={{ type: 'spring', stiffness: 300, damping: 24 }}
-      className="group relative overflow-hidden border border-hr bg-panel/70 backdrop-blur-sm"
+      className={`group relative overflow-hidden border bg-panel/70 backdrop-blur-sm ${
+        featured ? 'border-violet/40 md:col-span-2' : 'border-hr'
+      }`}
     >
       {/* keyframe plate */}
-      <div className="relative aspect-[16/9] overflow-hidden">
+      <div className={`relative overflow-hidden ${featured ? 'aspect-[21/9]' : 'aspect-[16/9]'}`}>
         <div
           className="absolute inset-0 transition-transform duration-500 group-hover:scale-[1.04]"
           style={{
@@ -63,10 +66,18 @@ function ProjectCard({ project, i }: { project: Project; i: number }) {
           }}
           aria-hidden
         />
-        {/* play chip */}
+        {/* play chip — the in-house card links to the gateway, not a reel */}
         <span className="absolute left-4 top-4 flex items-center gap-2 border border-ink/20 bg-black/45 px-2.5 py-1.5 font-mono text-[10px] tracking-[0.18em] backdrop-blur-sm">
-          <Play className="h-3 w-3" style={{ color: accent }} fill={accent} />
-          00:0{(i + 4) * 3}
+          {featured ? (
+            <span
+              className="inline-block h-1.5 w-1.5 animate-pulse"
+              style={{ background: accent }}
+              aria-hidden
+            />
+          ) : (
+            <Play className="h-3 w-3" style={{ color: accent }} fill={accent} />
+          )}
+          {featured ? 'LIVE IN THIS REPO' : `00:0${(i + 4) * 3}`}
         </span>
         <span
           className="absolute bottom-4 right-4 font-mono text-[10px] tracking-[0.22em]"
@@ -87,6 +98,11 @@ function ProjectCard({ project, i }: { project: Project; i: number }) {
         <p className="font-mono text-[11px] tracking-[0.22em] text-dim">
           {project.client} — {project.kind}
         </p>
+        {featured && project.blurb ? (
+          <p className="max-w-3xl border-l-2 pl-4 text-sm leading-relaxed text-ink/60" style={{ borderColor: accent }}>
+            {project.blurb}
+          </p>
+        ) : null}
         <div className="mt-1 flex flex-wrap gap-2">
           {project.tags.map((tag) => (
             <span

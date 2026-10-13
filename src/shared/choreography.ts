@@ -78,6 +78,39 @@ export interface Project {
   year: string;
   tags: string[];
   hue: number;
+  /** Flagship in-house card — renders full-width with its blurb. */
+  featured?: boolean;
+  blurb?: string;
+}
+
+/** Every DOM move timing — one home, landing.json. */
+export interface LandingTiming {
+  load: {
+    delay: number;
+    lineDuration: number;
+    lineStagger: number;
+    lineEase: string;
+    fadeDuration: number;
+    fadeStagger: number;
+    fadeOverlap: number;
+  };
+  reveal: {
+    y: number;
+    duration: number;
+    ease: string;
+    lineStagger: number;
+    cardStagger: number;
+  };
+  statCount: { duration: number; ease: string };
+  scrollHint: { bounceSeconds: number };
+  marqueeSeconds: number;
+  marqueeReverseSeconds: number;
+  pipeline: {
+    stageMs: number;
+    finalMs: number;
+    autoplayDelayMs: number;
+    phaseFade: number;
+  };
 }
 
 export interface Choreography {
@@ -86,6 +119,7 @@ export interface Choreography {
   palette: Record<'bg' | 'panel' | 'ink' | 'dim' | 'acid' | 'violet' | 'pink' | 'line', string>;
   landing: {
     scrollFrames: number;
+    timing: LandingTiming;
     camera: { track: CameraTrack };
     hero: { track: HeroTrack };
     particles: {
@@ -145,6 +179,7 @@ export interface Choreography {
       scrollHint: string;
     };
     marquee: string[];
+    marqueeReverse: string[];
     manifesto: {
       eyebrow: string;
       lines: string[];
@@ -170,6 +205,7 @@ export interface Choreography {
       hint: string;
     };
     footer: {
+      ecosystem: string;
       tagline: string;
       social: string;
       rights: string;

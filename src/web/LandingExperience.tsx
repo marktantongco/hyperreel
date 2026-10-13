@@ -22,8 +22,10 @@ import { Studio } from '@/web/sections/Studio';
 import { RenderStudio } from '@/web/sections/RenderStudio';
 import { Footer } from '@/web/sections/Footer';
 import { createProgressRef, type ProgressRef } from '@/drivers/heroDriver';
+import { choreography } from '@/shared/choreography';
 
 export default function LandingExperience() {
+  const T = choreography.landing.timing;
   const progressRef = useMemo<ProgressRef>(() => createProgressRef(0), []);
   const mainRef = useRef<HTMLElement>(null);
   const readoutRef = useRef<HTMLSpanElement>(null);
@@ -45,32 +47,43 @@ export default function LandingExperience() {
       },
     });
 
-    // --- hero load timeline -------------------------------------------
-    const intro = gsap.timeline({ delay: 0.15 });
+    // --- hero load timeline (every value from landing.json timing.load) ---
+    const intro = gsap.timeline({ delay: T.load.delay });
     intro
       .fromTo(
         '[data-hero-line]',
         { yPercent: 115 },
-        { yPercent: 0, duration: 1.05, ease: 'power4.out', stagger: 0.12 },
+        {
+          yPercent: 0,
+          duration: T.load.lineDuration,
+          ease: T.load.lineEase,
+          stagger: T.load.lineStagger,
+        },
       )
       .fromTo(
         '[data-hero-fade]',
         { opacity: 0, y: 18 },
-        { opacity: 1, y: 0, duration: 0.7, ease: 'power2.out', stagger: 0.08 },
-        '-=0.55',
+        {
+          opacity: 1,
+          y: 0,
+          duration: T.load.fadeDuration,
+          ease: 'power2.out',
+          stagger: T.load.fadeStagger,
+        },
+        `-=${T.load.fadeOverlap}`,
       );
 
-    // --- section reveals ----------------------------------------------
+    // --- section reveals (timing.reveal) -------------------------------
     const reveals = gsap.utils.toArray<HTMLElement>('[data-reveal]');
     const tweens = reveals.map((el) =>
       gsap.fromTo(
         el,
-        { y: 44, opacity: 0 },
+        { y: T.reveal.y, opacity: 0 },
         {
           y: 0,
           opacity: 1,
-          duration: 0.9,
-          ease: 'power3.out',
+          duration: T.reveal.duration,
+          ease: T.reveal.ease,
           delay: parseFloat(el.dataset.revealDelay ?? '0'),
           scrollTrigger: { trigger: el, start: 'top 90%' },
         },
@@ -85,7 +98,7 @@ export default function LandingExperience() {
         t.kill();
       });
     };
-  }, [progressRef]);
+  }, [progressRef, T]);
 
   return (
     <div className="relative min-h-screen bg-bg">

@@ -1,0 +1,28 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "content": "**Visual Quality Report: HYPERREEL**\n\n*   **Hero (Shot 1):** **Pass.** The title \"PIXELS THAT MISBEHAVE\" is fully visible and well-composed. The 3D torus knot is positioned behind the text, creating a strong layered depth effect without obscuring the typography.\n*   **Mid-Scroll ~38% (Shot 2):** **Pass.** The \"CUTS WE SHIPPED\" heading and the top row of project cards (\"NEON DREAMS\", \"GLITCH KIDS\") are perfectly legible. The 3D rig is visible in the background, centered between the columns, adding atmospheric depth without interfering with the UI or text readability.\n*   **Mid-Scroll ~55% (Shot 3):** **Pass.** The layout remains stable. The text for \"SYNTH SURGE\", \"DOPAMINE LOOP\", and \"HERMES ROUTER\" is sharp and easy to read. The 3D object has moved further down (now behind the \"HERMES ROUTER\" card) and continues to serve as a background element without causing any layout breakage or visual glitches.\n\n**Summary:** No layout breakage, unreadable text, or visual glitches detected across the provided scroll states. The parallax/scroll-linked animation of the 3D asset is well-executed.",
+        "role": "assistant"
+      }
+    }
+  ],
+  "created": 1791865080,
+  "id": "202610131217464e57c23fc93c43be",
+  "model": "glm-5v-turbo",
+  "object": "chat.completion",
+  "request_id": "202610131217464e57c23fc93c43be",
+  "usage": {
+    "completion_tokens": 285,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 5126,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "total_tokens": 5411
+  }
+}

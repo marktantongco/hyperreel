@@ -1,12 +1,14 @@
 {
-  "name": "nextjs_tailwind_shadcn_ts",
-  "version": "0.2.1",
+  "name": "hyperreel",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000 2>&1 | tee dev.log",
     "build": "next build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/",
+    "build:static": "bash scripts/build-static.sh",
     "start": "NODE_ENV=production bun .next/standalone/server.js 2>&1 | tee server.log",
     "lint": "eslint .",
+    "postinstall": "prisma generate",
     "check:doctrine": "if grep -rn -E \"from ['\\\"]framer-motion\" src/video src/shared/three src/drivers src/shared/choreography.ts src/shared/cutSheet.ts shared/; then echo 'ZERO-OVERLAP DOCTRINE: FAIL'; exit 1; else echo 'ZERO-OVERLAP DOCTRINE: PASS (no framer-motion outside /src/web chrome)'; fi",
     "db:push": "prisma db push --accept-data-loss",
     "db:generate": "prisma generate",

@@ -8,7 +8,6 @@ import { ReverseMarquee } from './Marquee';
 
 export function Footer() {
   const f = choreography.copy.footer;
-
   return (
     <footer className="relative z-10 mt-10 border-t border-hr">
       <ReverseMarquee />
@@ -23,6 +22,7 @@ export function Footer() {
 
         <div className="mt-12 flex flex-col gap-6 border-t border-hr pt-8 sm:flex-row sm:items-end sm:justify-between">
           <div className="flex flex-col gap-2">
+            <span className="font-mono text-[11px] tracking-[0.26em] text-violet">{f.ecosystem}</span>
             <span className="font-mono text-[11px] tracking-[0.26em] text-dim">{f.tagline}</span>
             <a
               href="#top"

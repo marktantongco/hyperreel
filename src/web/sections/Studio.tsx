@@ -11,6 +11,7 @@ import { choreography } from '@/shared/choreography';
 
 function StatValue({ value }: { value: number }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const T = choreography.landing.timing.statCount;
 
   useEffect(() => {
     gsap.registerPlugin(ScrollTrigger);
@@ -19,8 +20,8 @@ function StatValue({ value }: { value: number }) {
     const proxy = { v: 0 };
     const tween = gsap.to(proxy, {
       v: value,
-      duration: 1.1,
-      ease: 'power2.out',
+      duration: T.duration,
+      ease: T.ease,
       scrollTrigger: { trigger: el, start: 'top 88%', once: true },
       onUpdate: () => {
         el.textContent = String(Math.round(proxy.v));
@@ -30,7 +31,7 @@ function StatValue({ value }: { value: number }) {
       tween.scrollTrigger?.kill();
       tween.kill();
     };
-  }, [value]);
+  }, [value, T]);
 
   return <span ref={ref}>0</span>;
 }

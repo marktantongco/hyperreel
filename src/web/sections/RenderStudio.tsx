@@ -16,11 +16,14 @@ import { HyperReelCut } from '@/video/HyperReelCut';
 import { PlaybackProvider, usePlayback } from '@/web/contexts/PlaybackProvider';
 import { PlayerChrome } from '@/web/components/PlayerChrome';
 import { choreography, palette } from '@/shared/choreography';
-import type { CutSheet } from '@/shared/cutSheet';
+import { buildCutSheet, type CutSheet } from '@/shared/cutSheet';
 
 type Phase = 'idle' | 'rendering' | 'ready' | 'error';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Pipeline pacing — module-level: choreography.json is immutable at runtime. */
+const P = choreography.landing.timing.pipeline;
 
 interface StudioStats {
   count: number;
@@ -55,16 +58,17 @@ function CutPlayer({ cut }: { cut: CutSheet }) {
   );
 }
 
-/** Fires playback once the player has mounted. */
+/** Fires playback once the player has mounted (delay from landing.json). */
 function AutoPlay() {
   const { playerRef } = usePlayback();
+  const delay = choreography.landing.timing.pipeline.autoplayDelayMs;
   useEffect(() => {
     const t = setTimeout(() => {
       playerRef.current?.seekTo(0);
       playerRef.current?.play();
-    }, 500);
+    }, delay);
     return () => clearTimeout(t);
-  }, [playerRef]);
+  }, [playerRef, delay]);
   return null;
 }
 
@@ -114,7 +118,7 @@ export function RenderStudio() {
     for (let i = 0; i < stages.length; i++) {
       setLogs((prev) => [...prev, `[${stamp()}] ${stages[i]}`]);
       setProgress(Math.round(((i + 1) / stages.length) * 100));
-      await sleep(i === stages.length - 1 ? 200 : 320);
+      await sleep(i === stages.length - 1 ? P.finalMs : P.stageMs);
     }
   }, []);
 
@@ -129,15 +133,54 @@ export function RenderStudio() {
 
     try {
       setLogs([`[${stamp()}] CONTACTING THE STUDIO…`]);
-      const res = await fetch('/api/render', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: director }),
-      });
-      const sheet = (await res.json()) as CutSheet & { error?: string };
-      if (!res.ok || sheet.error) {
-        throw new Error(sheet.error ?? `Studio returned ${res.status}`);
+
+      // Dynamic lane: the render desk (ledger-backed). Static lane (GitHub
+      // Pages has no route handlers): the SAME deterministic buildCutSheet()
+      // runs in the browser — identical sheet, just no ledger stamp.
+      let sheet: CutSheet | null = null;
+      try {
+        const res = await fetch('/api/render', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: director }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as CutSheet & { error?: string };
+          if (data.error) {
+            throw new Error(data.error);
+          }
+          sheet = data;
+        } else if (res.status === 400) {
+          // the render desk answered and rejected the name — surface it
+          let msg = `Studio returned ${res.status}`;
+          try {
+            const data = (await res.json()) as { error?: string };
+            if (data.error) msg = data.error;
+          } catch {
+            /* keep the status message */
+          }
+          throw new Error(msg);
+        } else {
+          // 404 / 405 / 501 / … — static hosts have no render desk.
+          // GitHub Pages answers 405, python http.server 501, CDNs vary:
+          // any non-OK, non-400 response means "static lane".
+          setLogs((prev) => [...prev, `[${stamp()}] RENDER DESK OFFLINE — STATIC LANE`]);
+        }
+      } catch (netOrServer) {
+        // network-level failure (offline, DNS, static host) -> static lane;
+        // anything the server actually said bubbles up as a user error
+        if (netOrServer instanceof TypeError) {
+          setLogs((prev) => [...prev, `[${stamp()}] RENDER DESK UNREACHABLE — STATIC LANE`]);
+        } else {
+          throw netOrServer;
+        }
       }
+
+      if (!sheet) {
+        sheet = buildCutSheet(director);
+        await sleep(P.stageMs);
+      }
+
       setCut(sheet);
       await runPipeline(sheet);
       setPhase('ready');
@@ -181,7 +224,7 @@ export function RenderStudio() {
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -16 }}
-            transition={{ duration: 0.35 }}
+            transition={{ duration: P.phaseFade }}
             className="mx-auto max-w-3xl"
           >
             <div className="flex flex-col gap-3 border border-hr bg-panel/70 p-5 backdrop-blur-sm sm:flex-row sm:items-center">
@@ -239,7 +282,7 @@ export function RenderStudio() {
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -16 }}
-            transition={{ duration: 0.35 }}
+            transition={{ duration: P.phaseFade }}
             className="mx-auto max-w-3xl border border-hr bg-panel/80 p-6 backdrop-blur-sm"
           >
             <div className="mb-5 flex items-center justify-between">
@@ -286,7 +329,7 @@ export function RenderStudio() {
             initial={{ opacity: 0, y: 32, scale: 0.985 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -16 }}
-            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: P.phaseFade + 0.05, ease: [0.22, 1, 0.36, 1] }}
             className="mx-auto max-w-4xl"
           >
             <div className="relative aspect-video w-full overflow-hidden border border-hr bg-black">

@@ -1,0 +1,73 @@
+# ---------------------------------------------------------------------------
+# HYPERREEL → GitHub Pages
+#
+# Zero secrets by design: this workflow authenticates with the repository's
+# built-in GITHUB_TOKEN via OIDC (id-token: write). No PATs, no pasted
+# tokens, nothing to leak. Push to main and the site deploys.
+#
+# Base path is derived automatically:
+#   - user/organization pages repo (marktantongco.github.io) -> no base path
+#   - project repo (e.g. hyperreel) -> basePath = /<repo-name>
+# ---------------------------------------------------------------------------
+name: Deploy HYPERREEL to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Derive base path (user pages vs project pages)
+        id: repo
+        run: |
+          NAME="${{ github.event.repository.name }}"
+          if [[ "$NAME" == *.github.io ]]; then
+            echo "base=" >> "$GITHUB_OUTPUT"
+          else
+            echo "base=/$NAME" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build static export
+        run: bash scripts/build-static.sh "${{ steps.repo.outputs.base }}"
+
+      - name: Disable Jekyll processing
+        run: touch out/.nojekyll
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
