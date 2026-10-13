@@ -5,13 +5,14 @@
     "Video: each scene maps its own progress 0..1 -> frame = progress * scene.durationInFrames -> scene rig tracks below.",
     "Every track is an array of keys: { frame, value, ease } where ease is a GSAP ease name applied WHILE APPROACHING that key ('none' = linear).",
     "TUNING GUIDE: camera keys move the lens, hero keys move the torus-knot rig, particles control depth atmosphere, hue steers the shader accent (0=acid, 2=pink).",
-    "v4 PACING DOCTRINE — SLOW-BURN / HARD-CUT: long held hero open (frame 0-300 barely drifts), one dramatic power4 swing into the wide shot,",
-    "a long park while the work grid scrolls, a hard punch down into the studio, then a long slow settle. Video: slower title burn, 9-frame kinetic",
-    "hard cuts, longer end-card. Every DOM move (load, reveals, count-ups, marquee speed, render pipeline pacing) lives in landing.timing.",
+    "v5 PACING DOCTRINE — SLOWER BURN, HARDER PUNCH: an even longer held open (frame 0-340 barely drifts), the turn arrives later, and the wide-shot swing",
+    "becomes a 440-frame power4 glide. The studio punch is faster and ACCELERATES into impact (power4.in), caught in 100 frames, then a 320-frame exhale.",
+    "Video: slower title burn (126F), longer name beat (114F) and end card (120F) — but the kinetic scene is TIGHTER: 60F, 7-frame hard cuts, strobing",
+    "palette flips. Slow where it breathes, fast where it hits. Every DOM move (load, reveals, count-ups, marquee speed, render pipeline pacing) lives in landing.timing.",
     "All values are deterministic. No clocks. Frame N renders identically in both renderers."
   ],
   "project": "HYPERREEL",
-  "version": 4,
+  "version": 5,
   "palette": {
     "bg": "#0a0a0e",
     "panel": "#131318",
@@ -23,73 +24,73 @@
     "line": "rgba(244,244,239,0.14)"
   },
   "landing": {
-    "scrollFrames": 1600,
+    "scrollFrames": 1840,
     "timing": {
       "load": {
-        "delay": 0.25,
-        "lineDuration": 1.3,
-        "lineStagger": 0.16,
+        "delay": 0.3,
+        "lineDuration": 1.45,
+        "lineStagger": 0.18,
         "lineEase": "expo.out",
-        "fadeDuration": 0.85,
-        "fadeStagger": 0.1,
-        "fadeOverlap": 0.65
+        "fadeDuration": 0.95,
+        "fadeStagger": 0.11,
+        "fadeOverlap": 0.7
       },
       "reveal": {
         "y": 56,
-        "duration": 1.15,
+        "duration": 1.28,
         "ease": "power4.out",
-        "lineStagger": 0.09,
-        "cardStagger": 0.1
+        "lineStagger": 0.11,
+        "cardStagger": 0.12
       },
-      "statCount": { "duration": 1.5, "ease": "power3.out" },
-      "scrollHint": { "bounceSeconds": 2.2 },
-      "marqueeSeconds": 30,
-      "marqueeReverseSeconds": 34,
+      "statCount": { "duration": 1.15, "ease": "power3.out" },
+      "scrollHint": { "bounceSeconds": 2.6 },
+      "marqueeSeconds": 36,
+      "marqueeReverseSeconds": 40,
       "pipeline": {
-        "stageMs": 420,
-        "finalMs": 260,
-        "autoplayDelayMs": 650,
-        "phaseFade": 0.4
+        "stageMs": 360,
+        "finalMs": 210,
+        "autoplayDelayMs": 540,
+        "phaseFade": 0.32
       }
     },
     "camera": {
       "track": [
         { "frame": 0, "value": { "pos": [0, 0.15, 9.6], "look": [0, 0, 0], "fov": 42 }, "ease": "none" },
-        { "frame": 300, "value": { "pos": [0.35, 0.22, 9.3], "look": [0, 0, 0], "fov": 42 }, "ease": "sine.inOut" },
-        { "frame": 480, "value": { "pos": [-1.3, 0.8, 8.4], "look": [0, 0.1, 0], "fov": 43 }, "ease": "power3.inOut" },
-        { "frame": 640, "value": { "pos": [0, 2.2, 12.4], "look": [0, 0.15, 0], "fov": 48 }, "ease": "power4.inOut" },
-        { "frame": 980, "value": { "pos": [0.15, 2.05, 12.1], "look": [0, 0.1, 0], "fov": 47.5 }, "ease": "sine.inOut" },
-        { "frame": 1140, "value": { "pos": [1.7, -0.65, 8.1], "look": [0, -0.2, 0], "fov": 44 }, "ease": "power4.inOut" },
-        { "frame": 1330, "value": { "pos": [0, 0.05, 7.5], "look": [0, 0, 0], "fov": 40 }, "ease": "power3.inOut" },
-        { "frame": 1600, "value": { "pos": [0, 0.1, 8.8], "look": [0, 0, 0], "fov": 42 }, "ease": "power2.inOut" }
+        { "frame": 340, "value": { "pos": [0.28, 0.2, 9.5], "look": [0, 0.02, 0], "fov": 42 }, "ease": "sine.inOut" },
+        { "frame": 560, "value": { "pos": [-1.3, 0.8, 8.4], "look": [0, 0.1, 0], "fov": 43 }, "ease": "power3.inOut" },
+        { "frame": 1000, "value": { "pos": [0, 2.2, 12.4], "look": [0, 0.15, 0], "fov": 48 }, "ease": "power4.inOut" },
+        { "frame": 1260, "value": { "pos": [0.15, 2.05, 12.1], "look": [0, 0.1, 0], "fov": 47.5 }, "ease": "sine.inOut" },
+        { "frame": 1420, "value": { "pos": [1.7, -0.65, 8.1], "look": [0, -0.2, 0], "fov": 44 }, "ease": "power4.in" },
+        { "frame": 1520, "value": { "pos": [0, 0.05, 7.5], "look": [0, 0, 0], "fov": 40 }, "ease": "power3.out" },
+        { "frame": 1840, "value": { "pos": [0, 0.1, 8.8], "look": [0, 0, 0], "fov": 42 }, "ease": "power2.inOut" }
       ]
     },
     "hero": {
       "track": [
         { "frame": 0, "value": { "rotation": [0.15, 0.35, 0], "scale": 1.0, "wireMix": 0.85, "pulse": 0.2, "hue": 0.0 }, "ease": "none" },
-        { "frame": 300, "value": { "rotation": [0.5, 0.9, 0.1], "scale": 1.06, "wireMix": 0.7, "pulse": 0.28, "hue": 0.18 }, "ease": "sine.inOut" },
-        { "frame": 480, "value": { "rotation": [1.6, 2.2, 0.3], "scale": 1.1, "wireMix": 0.5, "pulse": 0.4, "hue": 0.45 }, "ease": "power3.inOut" },
-        { "frame": 640, "value": { "rotation": [3.4, 4.4, 0.5], "scale": 0.74, "wireMix": 0.3, "pulse": 0.5, "hue": 0.9 }, "ease": "power4.inOut" },
-        { "frame": 980, "value": { "rotation": [4.1, 5.2, 0.1], "scale": 0.72, "wireMix": 0.34, "pulse": 0.52, "hue": 1.0 }, "ease": "sine.inOut" },
-        { "frame": 1140, "value": { "rotation": [5.6, 6.9, -0.6], "scale": 1.02, "wireMix": 0.5, "pulse": 0.62, "hue": 1.3 }, "ease": "power4.inOut" },
-        { "frame": 1330, "value": { "rotation": [6.8, 8.0, 0.2], "scale": 0.78, "wireMix": 0.7, "pulse": 0.75, "hue": 1.5 }, "ease": "power3.inOut" },
-        { "frame": 1600, "value": { "rotation": [8.4, 10.2, 0.4], "scale": 1.0, "wireMix": 0.85, "pulse": 0.3, "hue": 0.7 }, "ease": "power2.inOut" }
+        { "frame": 340, "value": { "rotation": [0.5, 0.9, 0.1], "scale": 1.06, "wireMix": 0.7, "pulse": 0.28, "hue": 0.18 }, "ease": "sine.inOut" },
+        { "frame": 560, "value": { "rotation": [1.6, 2.2, 0.3], "scale": 1.1, "wireMix": 0.5, "pulse": 0.4, "hue": 0.45 }, "ease": "power3.inOut" },
+        { "frame": 1000, "value": { "rotation": [3.4, 4.4, 0.5], "scale": 0.74, "wireMix": 0.3, "pulse": 0.5, "hue": 0.9 }, "ease": "power4.inOut" },
+        { "frame": 1260, "value": { "rotation": [4.1, 5.2, 0.1], "scale": 0.72, "wireMix": 0.34, "pulse": 0.52, "hue": 1.0 }, "ease": "sine.inOut" },
+        { "frame": 1420, "value": { "rotation": [5.6, 6.9, -0.6], "scale": 1.02, "wireMix": 0.5, "pulse": 0.62, "hue": 1.3 }, "ease": "power4.in" },
+        { "frame": 1520, "value": { "rotation": [6.8, 8.0, 0.2], "scale": 0.78, "wireMix": 0.7, "pulse": 0.75, "hue": 1.5 }, "ease": "power3.out" },
+        { "frame": 1840, "value": { "rotation": [8.4, 10.2, 0.4], "scale": 1.0, "wireMix": 0.85, "pulse": 0.3, "hue": 0.7 }, "ease": "power2.inOut" }
       ]
     },
     "particles": {
       "count": 850,
       "spread": 24,
       "size": 0.035,
-      "seed": "hyperreel-field-v4",
+      "seed": "hyperreel-field-v5",
       "spinTurns": 0.6,
       "track": [
         { "frame": 0, "value": { "opacity": 0.5, "spreadScale": 1.0 }, "ease": "none" },
-        { "frame": 300, "value": { "opacity": 0.55, "spreadScale": 1.02 }, "ease": "sine.inOut" },
-        { "frame": 640, "value": { "opacity": 0.85, "spreadScale": 1.42 }, "ease": "power4.inOut" },
-        { "frame": 980, "value": { "opacity": 0.8, "spreadScale": 1.38 }, "ease": "sine.inOut" },
-        { "frame": 1140, "value": { "opacity": 0.55, "spreadScale": 1.1 }, "ease": "power3.inOut" },
-        { "frame": 1330, "value": { "opacity": 0.3, "spreadScale": 0.85 }, "ease": "power2.inOut" },
-        { "frame": 1600, "value": { "opacity": 0.5, "spreadScale": 1.0 }, "ease": "power2.inOut" }
+        { "frame": 340, "value": { "opacity": 0.55, "spreadScale": 1.02 }, "ease": "sine.inOut" },
+        { "frame": 1000, "value": { "opacity": 0.85, "spreadScale": 1.42 }, "ease": "power4.inOut" },
+        { "frame": 1260, "value": { "opacity": 0.8, "spreadScale": 1.38 }, "ease": "sine.inOut" },
+        { "frame": 1420, "value": { "opacity": 0.55, "spreadScale": 1.1 }, "ease": "power4.in" },
+        { "frame": 1520, "value": { "opacity": 0.3, "spreadScale": 0.85 }, "ease": "power3.out" },
+        { "frame": 1840, "value": { "opacity": 0.5, "spreadScale": 1.0 }, "ease": "power2.inOut" }
       ]
     }
   },
@@ -98,38 +99,38 @@
     "width": 1920,
     "height": 1080,
     "scenes": [
-      { "id": "intro", "label": "OPENING TITLES", "durationInFrames": 108 },
-      { "id": "name", "label": "A FILM BY", "durationInFrames": 96 },
-      { "id": "kinetic", "label": "THE MESSAGE", "durationInFrames": 72 },
-      { "id": "outro", "label": "END CARD", "durationInFrames": 102 }
+      { "id": "intro", "label": "OPENING TITLES", "durationInFrames": 126 },
+      { "id": "name", "label": "A FILM BY", "durationInFrames": 114 },
+      { "id": "kinetic", "label": "THE MESSAGE", "durationInFrames": 60 },
+      { "id": "outro", "label": "END CARD", "durationInFrames": 120 }
     ],
     "introRig": {
       "track": [
         { "frame": 0, "value": { "rotation": [0.4, -2.8, 0], "scale": 0.32, "wireMix": 1.0, "pulse": 0.0, "hue": 0.0 }, "ease": "none" },
-        { "frame": 64, "value": { "rotation": [0.3, -0.9, 0.1], "scale": 0.78, "wireMix": 0.55, "pulse": 0.45, "hue": 0.08 }, "ease": "power3.out" },
-        { "frame": 108, "value": { "rotation": [0.15, 0.55, 0], "scale": 1.0, "wireMix": 0.16, "pulse": 0.8, "hue": 0.15 }, "ease": "power2.inOut" }
+        { "frame": 72, "value": { "rotation": [0.3, -0.9, 0.1], "scale": 0.78, "wireMix": 0.55, "pulse": 0.45, "hue": 0.08 }, "ease": "power3.out" },
+        { "frame": 126, "value": { "rotation": [0.15, 0.55, 0], "scale": 1.0, "wireMix": 0.16, "pulse": 0.8, "hue": 0.15 }, "ease": "power2.inOut" }
       ]
     },
     "introCamera": {
       "track": [
         { "frame": 0, "value": { "pos": [0, 0.5, 11.5], "look": [0, 0, 0], "fov": 42 }, "ease": "none" },
-        { "frame": 108, "value": { "pos": [0, 0.1, 7.3], "look": [0, 0, 0], "fov": 42 }, "ease": "power2.inOut" }
+        { "frame": 126, "value": { "pos": [0, 0.1, 7.3], "look": [0, 0, 0], "fov": 42 }, "ease": "power2.inOut" }
       ]
     },
     "nameRig": {
       "track": [
         { "frame": 0, "value": { "rotation": [0.2, 0.4, 0], "scale": 0.5, "wireMix": 0.9, "pulse": 0.2, "hue": 0.6 }, "ease": "none" },
-        { "frame": 96, "value": { "rotation": [0.35, 1.15, 0.15], "scale": 0.58, "wireMix": 0.85, "pulse": 0.3, "hue": 0.75 }, "ease": "power1.inOut" }
+        { "frame": 114, "value": { "rotation": [0.35, 1.15, 0.15], "scale": 0.58, "wireMix": 0.85, "pulse": 0.3, "hue": 0.75 }, "ease": "power1.inOut" }
       ]
     },
     "nameCamera": {
       "track": [
         { "frame": 0, "value": { "pos": [0.35, 0.05, 10.2], "look": [0, 0, 0], "fov": 42 }, "ease": "none" },
-        { "frame": 96, "value": { "pos": [0, 0, 9.1], "look": [0, 0, 0], "fov": 42 }, "ease": "power1.inOut" }
+        { "frame": 114, "value": { "pos": [0, 0, 9.1], "look": [0, 0, 0], "fov": 42 }, "ease": "power1.inOut" }
       ]
     },
     "kinetic": {
-      "framesPerLine": 9,
+      "framesPerLine": 7,
       "lines": ["MOTION IS", "THE MESSAGE", "MADE AT", "SIXTY FPS", "NO CUTS.", "ALL CUTS.", "{NAME}", "WAS HERE"],
       "bgCycle": ["bg", "acid", "violet", "pink", "bg", "acid", "pink", "bg"],
       "inkCycle": ["ink", "bg", "bg", "bg", "acid", "bg", "ink", "acid"]
@@ -200,13 +201,13 @@
         {
           "index": "05",
           "title": "HERMES ROUTER",
-          "client": "IN-HOUSE — THE OTHER PLANE OF THIS REPO",
-          "kind": "AI GATEWAY",
+          "client": "IN-HOUSE — SAME REPO, OTHER PLANE",
+          "kind": "AI GATEWAY · V1.0.0",
           "year": "2026",
-          "tags": ["LLM ROUTER", "PROVIDER POOLING", "COSTGUARD", "V1.0.0"],
+          "tags": ["POOLING", "VIRTUAL KEYS", "COSTGUARD", "491 TESTS"],
           "hue": 0.55,
           "featured": true,
-          "blurb": "Not a client cut — the ecosystem this studio lives in. A hardened LLM gateway flying in the same repo: provider pooling, virtual keys, cost guard, failure drills, 491 tests green."
+          "blurb": "The other plane of this repo. One key in, every model out. Pooled providers, virtual keys, a cost guard with a chokehold on spend. Every failure drilled, 491 tests green — it routes so this studio can render."
         }
       ]
     },

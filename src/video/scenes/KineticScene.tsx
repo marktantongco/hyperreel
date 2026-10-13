@@ -2,8 +2,8 @@
 
 /**
  * HYPERREEL — Scene 03: THE MESSAGE.
- * Hard cuts at 12-frame intervals; background flips through the palette;
- * line 07 drops the director's name mid-burst. Pure function of frame.
+ * JSON-tuned hard cuts (video.kinetic.framesPerLine); background flips through
+ * the palette; line 07 drops the director's name mid-burst. Pure function of frame.
  */
 import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion';
 import { choreography, palette, pal, sceneById } from '@/shared/choreography';
