@@ -319,3 +319,22 @@ Work Log:
 Stage Summary:
 - Deliverables: HYPERREEL v5 live on the dev preview (slower burn, harder punch, punchier kinetic cuts, new Hermes card copy — all from landing.json alone); gateway hermes-router Vercel crash root-caused and fixed (env-var config, 6 tests, full recipe docs); deploy fully packaged in deploy_all.sh
 - BLOCKED: both pasted tokens are dead (GitHub 401 / Vercel invalidToken). With fresh tokens: GITHUB_TOKEN=... VERCEL_TOKEN=... OWNER=marktantongco REPO=hyperreel bash scripts/deploy_all.sh --with-gateway runs all lanes; the dashboard-import alternative (DEPLOY.md §4) fixes the existing hermes-router project once the Stage 9 push lands
+
+---
+Task ID: 18
+Agent: Super Z (main agent)
+Task: Post-context-loss continuation — re-verify the complete v5 + Stage 9 + deploy-packaging state and prove every deploy artifact publish-ready (deploy execution still blocked on dead tokens)
+
+Work Log:
+- Recovered state from worklog (Task 17 complete) + git: outer 57feecf on top of e29ed14 (v5); gateway/base 56f8241 (Stage 9) on a38ff53 (v1.0.0); deploy_all.sh + DEPLOY.md + wiki/Home.md all present; landing.json = v5 (scrollFrames 1840)
+- Token search across tool-results/scripts/docs: zero traces (correctly never stored); both user-pasted tokens remain dead as tested in Task 17 (GitHub 401 Bad credentials / Vercel invalidToken) — deploy lanes stay blocked pending fresh credentials
+- Gates re-run: eslint 0 errors, check:doctrine PASS, gateway Stage 9 tests/test_config_env.py 6/6 passed (sandbox venv)
+- Static lane (GitHub Pages artifact): scripts/build-static.sh green — out/ 45 files; served on :4173; browser QA: hero loads (title verified), Hermes card v5 copy OCR-verified verbatim + VLM-visual PASS (readable, no breakage), render flow through in-browser static fallback lane end-to-end (typed MARK -> RENDER MY CUT -> CUT SHEET/NEW CUT buttons -> player F086/420), mobile 390px hero+mid VLM PASS, 0 page errors throughout
+- Dynamic lane (Vercel artifact): dev server :3000 healthy; POST /api/render {"name":"VERIFY"} returns v5 sheet — 420F, scenes 126/114/60/120, choreographyVersion 5 (first probe used wrong field name directorName -> 400 "Name is required", corrected)
+- VLM screenshot review: 3-shot static pass flagged image-2 duplicate (scroll hadn't settled); re-shot via explicit scrollTo + scrollintoview — Hermes card fully verified; all other shots clean
+- Cleanup: browser closed, :4173 server killed, db/custom.db restored to HEAD (2 QA ledger rows dropped), tree clean at 0ce55a8
+
+Stage Summary:
+- ALL deploy artifacts proven publish-ready with the v5 content: Pages static export (browser-verified end-to-end incl. fallback render lane), Vercel dynamic build (API returns v5 sheet), gateway Stage 9 fix (tests green, env-var config recipe documented)
+- Deploy execution remains BLOCKED solely on credentials: both pasted tokens dead; zero-secret paths delivered — one command when fresh tokens exist: GITHUB_TOKEN=... VERCEL_TOKEN=... OWNER=marktantongco REPO=hyperreel bash scripts/deploy_all.sh --with-gateway
+- Standing advisory: revoke/rotate both exposed tokens; new ones go in env vars only, never chat/files
