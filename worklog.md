@@ -338,3 +338,24 @@ Stage Summary:
 - ALL deploy artifacts proven publish-ready with the v5 content: Pages static export (browser-verified end-to-end incl. fallback render lane), Vercel dynamic build (API returns v5 sheet), gateway Stage 9 fix (tests green, env-var config recipe documented)
 - Deploy execution remains BLOCKED solely on credentials: both pasted tokens dead; zero-secret paths delivered — one command when fresh tokens exist: GITHUB_TOKEN=... VERCEL_TOKEN=... OWNER=marktantongco REPO=hyperreel bash scripts/deploy_all.sh --with-gateway
 - Standing advisory: revoke/rotate both exposed tokens; new ones go in env vars only, never chat/files
+
+---
+Task ID: 19
+Agent: Super Z (main agent)
+Task: Execute the deploy with the user's fresh credentials (GitHub fine-grained PAT + classic PAT, Vercel token + AI Gateway key) — reconcile diverged remote lineages, deploy all lanes
+
+Work Log:
+- Credential status (tested inline, never written to files): BOTH GitHub PATs valid (login marktantongco; classic has full scopes incl. repo/workflow/admin) — note: session shell does NOT persist exports between Bash calls (first tests ran with empty vars and produced misleading "missing token" errors; re-tested inline); Vercel vcp_ token INVALID (API invalidToken across /v2/user, /v2/teams, /v9/projects; CLI: "token provided is not valid"); vck_ AI Gateway key INVALID (ai-gateway.vercel.sh: "Authentication failed")
+- Remote archaeology: marktantongco/hyperreel held a COMPLETELY DISJOINT lineage (root a0a66ce "HYPERREEL v1" Oct 12 13:09 -> camera retune v2 -> camera rig v3 "beyond JSON" + Vercel server layer (Upstash + Remotion Lambda) -> AI_GATEWAY_API_KEY .env docs; user-authored, pushed Oct 13 08:15) — no merge-base with our v4/v5 line; live Pages served from their gh-pages branch; marktantongco/hermes-router held THEIR stage-9 (8524d40: LICENSE MIT dual-attribution, 60m release soak PASS, installer/docs/diagrams, Oct 12 10:04) on the SAME a38ff53 parent as OUR stage-9 (56f8241 serverless config)
+- Lineage reconciliation (nothing destroyed): their site line preserved on new remote branch camera-rig-v3 (89d149f) + gh-pages branch untouched; our v5 line force-pushed to main (89d149f -> 2a59aad); Pages source switched gh-pages branch -> GitHub Actions (PUT /pages build_type workflow, confirmed)
+- Pages deploy: push triggered deploy-pages.yml -> completed/success; live site verified by browser at https://marktantongco.github.io/hyperreel/ — title OK, v5 Hermes card copy live verbatim, render flow end-to-end via static fallback lane (typed MARK -> CUT SHEET/NEW CUT -> player F013/420), 0 page errors
+- Gateway merge: fetched their main, merged 56f8241 into 8524d40 (one conflict in README.md — resolved keeping the expanded compose+serverless+classifier sections, a content superset of their release-prep condensation); full suite on merge: exit 0 all green (one transient load_soak attribution failure under contention — passed standalone + 2 clean full runs; merged runtime Python byte-identical to green parents since their commit touched no .py); pushed merge-serverless -> main (8524d40..b711a21) — hermes-router repo now carries BOTH stage-9s and is Vercel-import-ready
+- Wiki: .wiki.git 404s (never initialized; has_wiki already true; direct push also 404 — GitHub materializes the wiki repo only after the first page is created in the UI); prepared scripts/pages-build/wiki (Home.md committed b75e516 on master, origin set) — ONE manual step remains: create any first wiki page in the UI, then push (or ask and I push)
+- Dependabot note: "npm_and_yarn for sharp" workflow failures are pre-existing Dependabot PR checks (also failing on their line; event=dynamic), unrelated to deploy-pages
+- AI_GATEWAY_API_KEY wiring path documented for when a valid key exists: gateway provider base_url https://ai-gateway.vercel.sh/v1 + api_key_env: AI_GATEWAY_API_KEY (matches their .env.example intent: single key, multi-provider LLM routing)
+
+Stage Summary:
+- LIVE: https://marktantongco.github.io/hyperreel/ (v5, browser-verified)
+- DEPLOYED CODE: marktantongco/hyperreel main = v5 line (theirs preserved camera-rig-v3 + gh-pages); marktantongco/hermes-router main = merged both-stage-9s (tests green)
+- BLOCKED: Vercel site + gateway CLI deploys (vcp_ invalid) and AI gateway upstream (vck_ invalid) — both need fresh copies/re-issues; gateway is import-ready via dashboard (repo + DEPLOY_VERCEL.md env recipe) without waiting
+- ONE manual step: wiki first-page creation in the UI, then Home.md push lands
